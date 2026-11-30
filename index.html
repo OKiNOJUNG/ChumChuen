@@ -2142,10 +2142,12 @@ let firebaseApp = null;
 let firestoreDb = null;
 let isCloudActive = false;
 let isSyncingFromCloud = false;
+let firestoreUnsubs = [];
 
-// Document ID helpers (sanitizing forward slash '/' to prevent subcollection path breakage in Firestore)
+// Document ID & safe HTML/JS escaping helpers
 const toDocId = id => encodeURIComponent(String(id)).replace(/\//g, '_SLASH_');
-const fromDocId = docId => decodeURIComponent(String(docId).replace(/_SLASH_/g, '/'));
+const escHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const escJs = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 
 // --- DATABASE & STATE ---
 const db = {
@@ -2199,6 +2201,7 @@ let state = {
     limit: 10,
     userRole: null,
     currentView: 'dashboard',
+    viewHistory: [],
     isDarkMode: localStorage.getItem('hommy_theme') === 'dark'
 };
 
@@ -2262,8 +2265,43 @@ const app = {
             }
         });
 
-        // Initialize Firebase Cloud Firestore connection
+        // Initialize back navigation guard & Firebase Cloud Firestore connection
+        app.initBackNavigation();
         app.initFirebase();
+    },
+
+    initBackNavigation: () => {
+        if (app._backNavReady) return;
+        app._backNavReady = true;
+        try {
+            history.replaceState({ guard: 0 }, '');
+            history.pushState({ guard: 1 }, '');
+        } catch (e) {}
+        window.addEventListener('popstate', app.handleBackStep);
+    },
+
+    handleBackStep: () => {
+        try { history.pushState({ guard: 1 }, ''); } catch (e) {}
+        if (typeof Swal !== 'undefined' && Swal.isVisible()) { Swal.close(); return; }
+        const openModals = document.querySelectorAll('.modal.show');
+        if (openModals.length > 0) {
+            bootstrap.Modal.getOrCreateInstance(openModals[openModals.length - 1]).hide();
+            return;
+        }
+        const sidebar = document.getElementById('mainSidebar');
+        if (sidebar && sidebar.classList.contains('show')) {
+            sidebar.classList.remove('show');
+            return;
+        }
+        if (state.viewHistory.length > 0) {
+            app.nav(state.viewHistory.pop(), true);
+            return;
+        }
+        if (state.currentView && state.currentView !== 'dashboard') {
+            app.nav('dashboard', true);
+            return;
+        }
+        app.toast('อยู่หน้าหลักแล้ว', 'กดย้อนกลับจะไม่ออกจากแอปโดยไม่ตั้งใจ', 'info');
     },
 
     // --- MULTIMODAL FEEDBACK & TOAST SYSTEM ---
@@ -2361,8 +2399,41 @@ const app = {
     },
 
     sha256: async (str) => {
-        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
-        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        const bytes = new TextEncoder().encode(str);
+        if (window.crypto && crypto.subtle) {
+            const buf = await crypto.subtle.digest("SHA-256", bytes);
+            return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+        }
+        // Pure-JS SHA-256 fallback for non-secure HTTP/LAN contexts
+        const K = [0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+        const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+        const rrot = (x, n) => (x >>> n) | (x << (32 - n));
+        const len = bytes.length, padLen = ((len + 9 + 63) >> 6) << 6;
+        const msg = new Uint8Array(padLen); msg.set(bytes); msg[len] = 0x80;
+        const dv = new DataView(msg.buffer);
+        dv.setUint32(padLen - 8, Math.floor((len * 8) / 0x100000000), false);
+        dv.setUint32(padLen - 4, (len * 8) >>> 0, false);
+        const W = new Uint32Array(64);
+        for (let i = 0; i < padLen; i += 64) {
+            for (let t = 0; t < 16; t++) W[t] = dv.getUint32(i + t * 4, false);
+            for (let t = 16; t < 64; t++) {
+                const s0 = rrot(W[t-15],7) ^ rrot(W[t-15],18) ^ (W[t-15] >>> 3);
+                const s1 = rrot(W[t-2],17) ^ rrot(W[t-2],19) ^ (W[t-2] >>> 10);
+                W[t] = (W[t-16] + s0 + W[t-7] + s1) >>> 0;
+            }
+            let [a,b,c,d,e,f,g,h] = H;
+            for (let t = 0; t < 64; t++) {
+                const S1 = rrot(e,6) ^ rrot(e,11) ^ rrot(e,25);
+                const ch = (e & f) ^ ((~e) & g);
+                const t1 = (h + S1 + ch + K[t] + W[t]) >>> 0;
+                const S0 = rrot(a,2) ^ rrot(a,13) ^ rrot(a,22);
+                const maj = (a & b) ^ (a & c) ^ (b & c);
+                const t2 = (S0 + maj) >>> 0;
+                h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+            }
+            [a,b,c,d,e,f,g,h].forEach((v, idx) => { H[idx] = (H[idx] + v) >>> 0; });
+        }
+        return H.map(v => v.toString(16).padStart(8, '0')).join('');
     },
 
     // --- AUTHENTICATION (Secured with SHA-256 for Public GitHub) ---
@@ -2412,9 +2483,13 @@ const app = {
 
     toggleSidebar: () => document.getElementById('mainSidebar').classList.toggle('show'),
 
-    nav: (view) => {
-        state.currentView = view;
+    nav: (view, fromPopState = false) => {
         if (view === 'settings' && state.userRole === 'user') return app.alertDialog('ไม่มีสิทธิ์เข้าถึง', 'เมนูนี้เฉพาะผู้ดูแลระบบเท่านั้น', 'warning');
+        if (!fromPopState && state.currentView && state.currentView !== view) {
+            state.viewHistory.push(state.currentView);
+            if (state.viewHistory.length > 30) state.viewHistory.shift();
+        }
+        state.currentView = view;
         
         document.querySelectorAll('.view-section').forEach(el => el.classList.add('d-none'));
         const targetView = document.getElementById('view-' + view);
@@ -2452,7 +2527,7 @@ const app = {
     },
 
     openMobileQuickActionModal: () => {
-        new bootstrap.Modal(document.getElementById('mobileQuickActionModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('mobileQuickActionModal')).show();
     },
 
     openBookingModal: () => {
@@ -2563,19 +2638,19 @@ const app = {
                     const tenantName = customer ? customer.name : '';
 
                     roomsHtml += `
-                        <div class="card-room ${cl}" onclick="app.openRoomPopup('${r.id}')">
+                        <div class="card-room ${cl}" onclick="app.openRoomPopup('${escJs(r.id)}')">
                             <div class="d-flex justify-content-between align-items-center">
                                 <span class="badge-status-dot ${statusDotCls} ${r.status==='available'?'badge-pulse':''}"></span>
                                 <span class="badge badge-${r.status}" style="font-size: 0.68rem; padding: 2px 7px;">${statusLabel}</span>
                             </div>
-                            <div class="room-id-text">${r.id}</div>
-                            <div class="room-occupant-name">${tenantName || '&nbsp;'}</div>
+                            <div class="room-id-text">${escHtml(r.id)}</div>
+                            <div class="room-occupant-name">${tenantName ? escHtml(tenantName) : '&nbsp;'}</div>
                         </div>
                     `;
                 });
                 floorHtml += `
                     <div class="floor-row">
-                        <div class="floor-label"><i class="fas fa-layer-group text-primary"></i> ชั้น ${f}</div>
+                        <div class="floor-label"><i class="fas fa-layer-group text-primary"></i> ชั้น ${escHtml(f)}</div>
                         <div class="d-flex flex-wrap gap-3">${roomsHtml}</div>
                     </div>
                 `;
@@ -2585,7 +2660,7 @@ const app = {
                 <div class="building-section">
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <h5 class="fw-bold mb-0" style="color: var(--accent-primary);">
-                            <i class="fas fa-building me-2"></i>อาคาร ${b.name}
+                            <i class="fas fa-building me-2"></i>อาคาร ${escHtml(b.name)}
                         </h5>
                         <span class="badge bg-light text-muted border">${bRooms.length} ห้อง</span>
                     </div>
@@ -2605,9 +2680,10 @@ const app = {
 
     openRoomPopup: (roomId) => {
         const room = data.rooms.find(r => r.id === roomId);
+        if (!room) return;
         const booking = data.bookings.find(b => b.roomId === roomId && (b.status === 'active' || b.status === 'booked'));
         let content = '';
-        document.getElementById('roomProfileTitle').innerHTML = `<i class="fas fa-door-open me-2 text-primary"></i>ข้อมูลห้อง ${roomId}`;
+        document.getElementById('roomProfileTitle').innerHTML = `<i class="fas fa-door-open me-2 text-primary"></i>ข้อมูลห้อง ${escHtml(roomId)}`;
 
         if (room.status === 'available') {
             content = `
@@ -2615,10 +2691,10 @@ const app = {
                     <div class="text-success mb-3"><i class="fas fa-check-circle fa-4x"></i></div>
                     <h4 class="fw-bold">ห้องว่างพร้อมเข้าพัก</h4>
                     <p class="text-muted">อัตราค่าเช่า: <strong>${data.config.monthlyRent.toLocaleString()}</strong> บาท/เดือน</p>
-                    <button class="btn btn-primary w-100 rounded-pill py-2 mb-2" onclick="app.openBookingForm('${roomId}')">
+                    <button class="btn btn-primary w-100 rounded-pill py-2 mb-2" onclick="app.openBookingForm('${escJs(roomId)}')">
                         <i class="fas fa-calendar-plus me-1"></i> จอง / เช็คอินเข้าพัก
                     </button>
-                    <button class="btn btn-light w-100 rounded-pill py-2" onclick="app.setMaintenance('${roomId}')">
+                    <button class="btn btn-light w-100 rounded-pill py-2" onclick="app.setMaintenance('${escJs(roomId)}')">
                         <i class="fas fa-tools me-1 text-warning"></i> แจ้งปิดปรับปรุง
                     </button>
                 </div>
@@ -2629,7 +2705,7 @@ const app = {
                     <div class="text-secondary mb-3"><i class="fas fa-tools fa-4x"></i></div>
                     <h4 class="fw-bold">ห้องกำลังปิดปรับปรุง</h4>
                     <p class="text-muted">อยู่ระหว่างการซ่อมแซมหรือทำความสะอาด</p>
-                    <button class="btn btn-success w-100 mt-3 rounded-pill py-2" onclick="app.setAvailable('${roomId}')">
+                    <button class="btn btn-success w-100 mt-3 rounded-pill py-2" onclick="app.setAvailable('${escJs(roomId)}')">
                         <i class="fas fa-check me-1"></i> เปิดห้องให้พร้อมใช้งาน
                     </button>
                 </div>
@@ -2643,7 +2719,7 @@ const app = {
                         <i class="fas fa-user"></i>
                     </div>
                     <div>
-                        <h4 class="mb-1 fw-bold">${customer.name}</h4>
+                        <h4 class="mb-1 fw-bold">${escHtml(customer.name)}</h4>
                         <span class="badge ${isBooked ? 'badge-booked' : 'badge-occupied'}">
                             ${isBooked ? '<i class="fas fa-clock"></i> จองไว้' : '<i class="fas fa-check"></i> เข้าพักอยู่'}
                         </span>
@@ -2654,7 +2730,7 @@ const app = {
                     <div class="row g-2">
                         <div class="col-6">
                             <small class="text-muted">เบอร์ติดต่อ:</small><br>
-                            <strong>${customer.phone || '-'}</strong>
+                            <strong>${escHtml(customer.phone || '-')}</strong>
                         </div>
                         <div class="col-6">
                             <small class="text-muted">วันที่เข้าพัก:</small><br>
@@ -2673,23 +2749,23 @@ const app = {
 
                 <div class="row g-2">
                     <div class="col-6">
-                        <button class="btn btn-light w-100 rounded-pill py-2" onclick="app.openBookingForm('${roomId}', ${booking.id})">
+                        <button class="btn btn-light w-100 rounded-pill py-2" onclick="app.openBookingForm('${escJs(roomId)}', ${booking.id})">
                             <i class="fas fa-edit me-1 text-primary"></i> แก้ไขข้อมูล
                         </button>
                     </div>
                     <div class="col-6">
-                        <button class="btn btn-outline-danger w-100 rounded-pill py-2" onclick="app.processMoveOut('${roomId}')">
+                        <button class="btn btn-outline-danger w-100 rounded-pill py-2" onclick="app.processMoveOut('${escJs(roomId)}')">
                             <i class="fas fa-sign-out-alt me-1"></i> ${isBooked ? 'ยกเลิกการจอง' : 'ย้ายออก'}
                         </button>
                     </div>
                     ${!isBooked ? `
                     <div class="col-6">
-                        <button class="btn btn-warning text-white w-100 rounded-pill py-2" onclick="app.goToUtilities('${roomId}')">
+                        <button class="btn btn-warning text-white w-100 rounded-pill py-2" onclick="app.goToUtilities('${escJs(roomId)}')">
                             <i class="fas fa-bolt me-1"></i> ค่าน้ำ/ไฟ
                         </button>
                     </div>
                     <div class="col-6">
-                        <button class="btn btn-success w-100 rounded-pill py-2" onclick="app.showBillHistory('${roomId}')">
+                        <button class="btn btn-success w-100 rounded-pill py-2" onclick="app.showBillHistory('${escJs(roomId)}')">
                             <i class="fas fa-file-invoice me-1"></i> ประวัติรอบบิล
                         </button>
                     </div>
@@ -2699,7 +2775,7 @@ const app = {
         }
 
         document.getElementById('roomProfileContent').innerHTML = content;
-        new bootstrap.Modal(document.getElementById('roomProfileModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('roomProfileModal')).show();
     },
 
     goToUtilities: (roomId) => {
@@ -2734,7 +2810,7 @@ const app = {
         const utilBFilterEl = document.getElementById('utilBuildingFilter');
         if (utilBFilterEl && utilBFilterEl.options.length <= 1 && data.buildings) {
             const curVal = utilBFilterEl.value;
-            utilBFilterEl.innerHTML = '<option value="">ทุกอาคาร</option>' + data.buildings.map(b => `<option value="${b.name}">อาคาร ${b.name}</option>`).join('');
+            utilBFilterEl.innerHTML = '<option value="">ทุกอาคาร</option>' + data.buildings.map(b => `<option value="${escHtml(b.name)}">อาคาร ${escHtml(b.name)}</option>`).join('');
             utilBFilterEl.value = curVal;
         }
         
@@ -2764,6 +2840,8 @@ const app = {
         const progEl = document.getElementById('util-progress-count');
         if (progEl) progEl.innerText = `${recordedCount} / ${occupied.length} ห้อง`;
         
+        const maxUtilPage = Math.max(1, Math.ceil(occupied.length / state.limit));
+        state.page.utils = Math.min(Math.max(1, state.page.utils), maxUtilPage);
         const displayData = app.paginate(occupied, state.page.utils);
         let finalHtml = '';
 
@@ -2785,15 +2863,15 @@ const app = {
 
             const cust = data.customers.find(c => c.id == booking.customerId);
             const custName = cust ? cust.name : '-';
-            const dataAttr = `data-room="${r.id}" data-occupants="${booking.occupants||1}" data-rent="${booking.rentPrice}" data-discount="${booking.discount || 0}" data-other="${booking.otherCost || 0}" data-cust="${custName}"`;
+            const dataAttr = `data-room="${escHtml(r.id)}" data-occupants="${booking.occupants||1}" data-rent="${booking.rentPrice}" data-discount="${booking.discount || 0}" data-other="${booking.otherCost || 0}" data-cust="${escHtml(custName)}"`;
 
             finalHtml += `
-                <tr class="meter-row" ${dataAttr} id="meter-row-${r.id}">
+                <tr class="meter-row" ${dataAttr} id="meter-row-${escHtml(r.id)}">
                     <td>
                         <div class="d-flex align-items-center gap-2">
-                            <span class="badge bg-primary rounded-pill px-3 py-2 fs-6 fw-bold">${r.id}</span>
+                            <span class="badge bg-primary rounded-pill px-3 py-2 fs-6 fw-bold">${escHtml(r.id)}</span>
                             <div>
-                                <div class="fw-bold text-dark">${custName}</div>
+                                <div class="fw-bold text-dark">${escHtml(custName)}</div>
                                 <small class="text-muted"><i class="fas fa-users me-1"></i>${booking.occupants || 1} คน | ค่าเช่า ${(booking.rentPrice - (booking.discount || 0)).toLocaleString()} บ.</small>
                             </div>
                         </div>
@@ -2801,25 +2879,25 @@ const app = {
                     <td>
                         <div class="input-group input-group-sm mb-1">
                             <span class="input-group-text bg-light text-muted" style="min-width: 44px;">เดิม</span>
-                            <input type="number" class="form-control ep" value="${ep}" placeholder="0" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'ec', '${r.id}')">
+                            <input type="number" class="form-control ep" value="${ep}" placeholder="0" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'ec', '${escJs(r.id)}')">
                             <span class="input-group-text bg-warning bg-opacity-10 text-dark fw-bold" style="min-width: 44px;">ใหม่</span>
-                            <input type="number" class="form-control ec fw-bold border-warning" value="${ec}" placeholder="เลขใหม่" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'wp', '${r.id}')">
+                            <input type="number" class="form-control ec fw-bold border-warning" value="${ec}" placeholder="เลขใหม่" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'wp', '${escJs(r.id)}')">
                         </div>
                         <div class="live-elec-calc small text-muted" style="font-size: 0.78rem;">-</div>
                     </td>
                     <td>
                         <div class="input-group input-group-sm mb-1">
                             <span class="input-group-text bg-light text-muted" style="min-width: 44px;">เดิม</span>
-                            <input type="number" class="form-control wp" value="${wp}" placeholder="0" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'wc', '${r.id}')">
+                            <input type="number" class="form-control wp" value="${wp}" placeholder="0" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'wc', '${escJs(r.id)}')">
                             <span class="input-group-text bg-info bg-opacity-10 text-dark fw-bold" style="min-width: 44px;">ใหม่</span>
-                            <input type="number" class="form-control wc fw-bold border-info" value="${wc}" placeholder="เลขใหม่" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'nextRow', '${r.id}')">
+                            <input type="number" class="form-control wc fw-bold border-info" value="${wc}" placeholder="เลขใหม่" oninput="app.calculateLiveRow(this)" onkeydown="app.handleMeterKeyNav(event, this, 'nextRow', '${escJs(r.id)}')">
                         </div>
                         <div class="live-water-calc small text-muted" style="font-size: 0.78rem;">-</div>
                     </td>
                     <td class="text-center align-middle">
                         <div class="d-flex flex-column align-items-center gap-1">
                             ${status}
-                            <button class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0" style="font-size:0.75rem;" onclick="app.saveSingleMeterRow('${r.id}')" title="บันทึกเฉพาะห้องนี้">
+                            <button class="btn btn-sm btn-outline-primary rounded-pill px-2 py-0" style="font-size:0.75rem;" onclick="app.saveSingleMeterRow('${escJs(r.id)}')" title="บันทึกเฉพาะห้องนี้">
                                 <i class="fas fa-save me-1"></i> บันทึก
                             </button>
                         </div>
@@ -2941,6 +3019,10 @@ const app = {
         const wp = wpVal !== '' ? parseFloat(wpVal) : 0;
         const wc = wcVal !== '' ? parseFloat(wcVal) : wp;
 
+        if (isNaN(ep) || isNaN(ec) || isNaN(wp) || isNaN(wc)) {
+            if (notify) app.alertDialog('ข้อมูลไม่ถูกต้อง', `ห้อง ${roomId}: กรุณากรอกเลขมิเตอร์เป็นตัวเลขที่ถูกต้อง`, 'warning');
+            return;
+        }
         if (ec < ep) {
             if (notify) app.alertDialog('ข้อมูลไม่ถูกต้อง', `ห้อง ${roomId}: เลขมิเตอร์ไฟใหม่ (${ec}) น้อยกว่าเลขเดิม (${ep})`, 'warning');
             return;
@@ -3080,7 +3162,9 @@ const app = {
     // --- CUSTOMERS ---
     renderCustomers: () => {
         const search = document.getElementById('cust-search').value.toLowerCase().trim();
-        let filtered = data.customers.filter(c => c.name.toLowerCase().includes(search) || c.phone.includes(search) || (c.idcard && c.idcard.includes(search)));
+        let filtered = data.customers.filter(c => (c.name || '').toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.idcard && c.idcard.includes(search)));
+        const maxCustPage = Math.max(1, Math.ceil(filtered.length / state.limit));
+        state.page.customers = Math.min(Math.max(1, state.page.customers), maxCustPage);
         const display = app.paginate(filtered, state.page.customers);
         const tbody = document.getElementById('customerTableBody'); 
         
@@ -3090,12 +3174,12 @@ const app = {
             finalHtml += `
                 <tr>
                     <td>
-                        <div class="fw-bold">${c.name}</div>
-                        <small class="text-muted">ID: ${c.id}</small>
+                        <div class="fw-bold">${escHtml(c.name)}</div>
+                        <small class="text-muted">ID: ${escHtml(c.id)}</small>
                     </td>
-                    <td>${c.phone || '-'}</td>
-                    <td>${c.idcard || '-'}</td>
-                    <td>${booking ? `<span class="badge badge-occupied">${booking.roomId}</span>` : '<span class="text-muted">-</span>'}</td>
+                    <td>${escHtml(c.phone || '-')}</td>
+                    <td>${escHtml(c.idcard || '-')}</td>
+                    <td>${booking ? `<span class="badge badge-occupied">${escHtml(booking.roomId)}</span>` : '<span class="text-muted">-</span>'}</td>
                     <td>${booking ? formatThaiDate(booking.checkInDate) : '-'}</td>
                     <td class="text-center">${c.document ? '<i class="fas fa-check-circle text-success"></i>' : '<span class="text-muted">-</span>'}</td>
                     <td class="text-end">
@@ -3117,17 +3201,20 @@ const app = {
     openCustomerModal: (id) => {
         document.getElementById('cust-id').value = id || '';
         document.getElementById('cust-name-error').classList.add('d-none');
+        document.getElementById('cust-doc').value = '';
         if (id) {
             const c = data.customers.find(x => x.id == id);
-            document.getElementById('cust-name').value = c.name;
-            document.getElementById('cust-phone').value = c.phone || '';
-            document.getElementById('cust-idcard').value = c.idcard || '';
+            if (c) {
+                document.getElementById('cust-name').value = c.name || '';
+                document.getElementById('cust-phone').value = c.phone || '';
+                document.getElementById('cust-idcard').value = c.idcard || '';
+            }
         } else {
             document.getElementById('cust-name').value = '';
             document.getElementById('cust-phone').value = '';
             document.getElementById('cust-idcard').value = '';
         }
-        new bootstrap.Modal(document.getElementById('customerModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('customerModal')).show();
     },
 
     saveCustomer: () => {
@@ -3142,17 +3229,20 @@ const app = {
         }
         errEl.classList.add('d-none');
 
+        const existing = id ? data.customers.find(c => c.id == id) : null;
+        const newDocVal = document.getElementById('cust-doc').value;
         const payload = {
             id: id ? parseInt(id) : Date.now(),
             name,
             phone: document.getElementById('cust-phone').value.trim(),
             idcard: document.getElementById('cust-idcard').value.trim(),
-            document: document.getElementById('cust-doc').value
+            document: newDocVal || (existing ? (existing.document || '') : '')
         };
 
         if (id) {
             const idx = data.customers.findIndex(c => c.id == id);
-            data.customers[idx] = payload;
+            if (idx > -1) data.customers[idx] = payload;
+            else data.customers.push(payload);
         } else {
             data.customers.push(payload);
         }
@@ -3188,6 +3278,8 @@ const app = {
         
         filtered.sort((a, b) => a.roomId.localeCompare(b.roomId, undefined, { numeric: true, sensitivity: 'base' }));
 
+        const maxBillPage = Math.max(1, Math.ceil(filtered.length / state.limit));
+        state.page.bills = Math.min(Math.max(1, state.page.bills), maxBillPage);
         let display = app.paginate(filtered, state.page.bills);
         const tbody = document.getElementById('billingTableBody'); 
         
@@ -3203,9 +3295,9 @@ const app = {
 
              finalHtml += `
                  <tr>
-                     <td><small class="text-muted fw-medium">${invNo}</small></td>
-                     <td><span class="fw-bold text-primary fs-6">${b.roomId}</span></td>
-                     <td><span class="fw-medium">${b.tName}</span></td>
+                     <td><small class="text-muted fw-medium">${escHtml(invNo)}</small></td>
+                     <td><span class="fw-bold text-primary fs-6">${escHtml(b.roomId)}</span></td>
+                     <td><span class="fw-medium">${escHtml(b.tName)}</span></td>
                      <td>${thaiMonth(b.month)}</td>
                      <td>
                          <div class="small">
@@ -3250,13 +3342,13 @@ const app = {
         const occupied = data.rooms.filter(r => r.status === 'occupied' || r.status === 'booked');
         occupied.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true, sensitivity: 'base' }));
         
-        roomSelect.innerHTML = occupied.map(r => `<option value="${r.id}">ห้อง ${r.id}</option>`).join('') || '<option value="">ไม่มีห้องที่มีผู้เช่า</option>';
+        roomSelect.innerHTML = occupied.map(r => `<option value="${escHtml(r.id)}">ห้อง ${escHtml(r.id)}</option>`).join('') || '<option value="">ไม่มีห้องที่มีผู้เช่า</option>';
         
         const curMonth = document.getElementById('bill-month-filter')?.value || new Date().toISOString().slice(0, 7);
         document.getElementById('bm-month').value = curMonth;
 
         app.onBillMeterRoomChange();
-        new bootstrap.Modal(document.getElementById('billMeterModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('billMeterModal')).show();
     },
 
     openEditBillMeterModal: (billId) => {
@@ -3265,7 +3357,7 @@ const app = {
 
         document.getElementById('bm-bill-id').value = billId;
         const roomSelect = document.getElementById('bm-room-id');
-        roomSelect.innerHTML = `<option value="${b.roomId}">ห้อง ${b.roomId}</option>`;
+        roomSelect.innerHTML = `<option value="${escHtml(b.roomId)}">ห้อง ${escHtml(b.roomId)}</option>`;
         roomSelect.value = b.roomId;
         document.getElementById('bm-month').value = b.month;
 
@@ -3291,7 +3383,7 @@ const app = {
         document.getElementById('bm-tenant-name').innerText = `${tName} (ห้อง ${b.roomId})`;
 
         app.calcBillMeterModalTotal();
-        new bootstrap.Modal(document.getElementById('billMeterModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('billMeterModal')).show();
     },
 
     onBillMeterRoomChange: () => {
@@ -3334,9 +3426,12 @@ const app = {
     },
 
     calcBillMeterModalTotal: () => {
+        const billIdStr = document.getElementById('bm-bill-id').value;
         const roomId = document.getElementById('bm-room-id').value;
+        const month = document.getElementById('bm-month').value;
+        const existingBill = data.bills.find(b => (billIdStr ? b.id == billIdStr : (b.roomId === roomId && b.month === month)));
         const booking = data.bookings.find(b => b.roomId === roomId && b.status === 'active');
-        const other = booking ? (booking.otherCost || 0) : 0;
+        const other = (existingBill && existingBill.otherCost !== undefined) ? existingBill.otherCost : (booking ? (booking.otherCost || 0) : 0);
         const occupants = booking ? (booking.occupants || 1) : 1;
 
         const rentInput = document.getElementById('bm-rent');
@@ -3404,8 +3499,10 @@ const app = {
         }
 
         const booking = data.bookings.find(b => b.roomId === roomId && b.status === 'active');
+        const existingIdx = data.bills.findIndex(b => (billIdStr ? b.id == billIdStr : (b.roomId === roomId && b.month === month)));
+        const existingBill = existingIdx > -1 ? data.bills[existingIdx] : null;
         const cust = booking ? data.customers.find(c => c.id == booking.customerId) : null;
-        const tenantName = cust ? cust.name : (booking ? 'ผู้เช่า' : '-');
+        const tenantName = (existingBill && existingBill.tenantName && existingBill.tenantName !== '-') ? existingBill.tenantName : (cust ? cust.name : (booking ? 'ผู้เช่า' : '-'));
         const occupants = booking ? (booking.occupants || 1) : 1;
         
         const rentInput = document.getElementById('bm-rent');
@@ -3413,7 +3510,7 @@ const app = {
         let rent = rentInput && rentInput.value !== '' ? parseFloat(rentInput.value) : defaultRent;
         if (isNaN(rent) || rent < 0) rent = 0;
 
-        const other = booking ? (booking.otherCost || 0) : 0;
+        const other = (existingBill && existingBill.otherCost !== undefined) ? existingBill.otherCost : (booking ? (booking.otherCost || 0) : 0);
 
         const elecRateInput = document.getElementById('bm-elec-rate');
         let elecRate = elecRateInput && elecRateInput.value !== '' ? parseFloat(elecRateInput.value) : (data.config.elecRate || 8);
@@ -3449,8 +3546,7 @@ const app = {
         const eTotal = eUnits * elecRate;
         const total = rent + other + eTotal + wTotal;
 
-        const existingIdx = data.bills.findIndex(b => (billIdStr ? b.id == billIdStr : (b.roomId === roomId && b.month === month)));
-        const targetId = existingIdx > -1 ? data.bills[existingIdx].id : (Date.now() + Math.floor(Math.random() * 1000));
+        const targetId = existingBill ? existingBill.id : (Date.now() + Math.floor(Math.random() * 1000));
 
         // In Billing tab, entering meter readings automatically marks bill as 'paid' immediately
         // Storing rent, elec.rate, water.rate specifically for this month's bill
@@ -3505,22 +3601,26 @@ const app = {
         
         navigator.clipboard.writeText(text).then(() => {
             app.toast('คัดลอกสำเร็จ', `คัดลอกข้อมูลบิลห้อง ${b.roomId} สำหรับส่งใน LINE แล้ว`, 'success');
+        }).catch(() => {
+            app.toast('คัดลอกไม่สำเร็จ', 'เบราว์เซอร์ไม่อนุญาตให้เข้าถึงคลิปบอร์ด กรุณาเปิดผ่าน HTTPS', 'warning');
         });
     },
 
     // Export Billing Table to CSV
     exportBillsCSV: () => {
         if (data.bills.length === 0) return app.alertDialog('ไม่มีข้อมูล', 'ยังไม่มีข้อมูลบิลในระบบ', 'info');
+        const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
         let csv = 'เลขที่บิล,ห้อง,ผู้เช่า,รอบเดือน,ค่าเช่า,ค่าไฟ,ค่าน้ำ,อื่นๆ,ยอดรวม,สถานะ\n';
         data.bills.forEach(b => {
             const invNo = `INV-${b.month.replace('-','')}-${b.roomId}`;
-            csv += `"${invNo}","${b.roomId}","${b.tenantName||'-'}","${b.month}",${b.rent},${b.elec.total},${b.water.total},${b.otherCost||0},${b.total},"${b.status==='paid'?'ชำระแล้ว':'ค้างชำระ'}"\n`;
+            csv += `${q(invNo)},${q(b.roomId)},${q(b.tenantName||'-')},${q(b.month)},${b.rent},${b.elec.total},${b.water.total},${b.otherCost||0},${b.total},${q(b.status==='paid'?'ชำระแล้ว':'ค้างชำระ')}\n`;
         });
         const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
         link.download = `Bills_Export_${new Date().toISOString().slice(0,10)}.csv`;
         link.click();
+        URL.revokeObjectURL(link.href);
         app.toast('ส่งออกสำเร็จ', 'ดาวน์โหลดไฟล์ CSV เรียบร้อยแล้ว', 'success');
     },
 
@@ -3531,7 +3631,8 @@ const app = {
     },
 
     showCustomerBillHistory: (custId) => {
-        const cust = data.customers.find(c => c.id === custId);
+        const cust = data.customers.find(c => c.id == custId);
+        if (!cust) return;
         const bills = data.bills.filter(b => b.tenantName === cust.name).sort((a,b) => b.id - a.id);
         app.fillHistoryTable(bills);
     },
@@ -3543,7 +3644,7 @@ const app = {
             finalHtml += `
                 <tr>
                     <td>${thaiMonth(b.month)}</td>
-                    <td>${b.tenantName || '-'}</td>
+                    <td>${escHtml(b.tenantName || '-')}</td>
                     <td>${b.rent.toLocaleString()}</td>
                     <td>${(b.elec.total + b.water.total).toLocaleString()}</td>
                     <td><strong>${b.total.toLocaleString()}</strong></td>
@@ -3552,7 +3653,7 @@ const app = {
             `;
         });
         tbody.innerHTML = bills.length ? finalHtml : '<tr><td colspan="6" class="text-center text-muted py-4">ไม่พบประวัติรอบบิล</td></tr>';
-        new bootstrap.Modal(document.getElementById('billHistoryModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('billHistoryModal')).show();
     },
 
     togglePaidStatus: async (id) => {
@@ -3599,7 +3700,7 @@ const app = {
         }
 
         const booking = data.bookings.find(k => k.roomId === b.roomId && k.status === 'active');
-        const remarks = booking && booking.remarks ? `<tr class="text-muted" style="font-size:0.9rem;"><td class="py-2 ps-4" colspan="2"><em>*หมายเหตุ: ${booking.remarks}</em></td></tr>` : '';
+        const remarks = booking && booking.remarks ? `<tr class="text-muted" style="font-size:0.9rem;"><td class="py-2 ps-4" colspan="2"><em>*หมายเหตุ: ${escHtml(booking.remarks)}</em></td></tr>` : '';
         
         let displayTenant = b.tenantName || '-';
         if (displayTenant === '-' && booking) {
@@ -3635,11 +3736,11 @@ const app = {
                 <div class="border-top border-bottom py-3 mb-3">
                     <div class="d-flex justify-content-between align-items-center">
                         <div>
-                            <strong style="font-size: 1.15rem; color: #0284c7;">ห้องพัก: ${b.roomId}</strong>
-                            <span class="ms-3 text-muted">ผู้เช่า: ${displayTenant}</span>
+                            <strong style="font-size: 1.15rem; color: #0284c7;">ห้องพัก: ${escHtml(b.roomId)}</strong>
+                            <span class="ms-3 text-muted">ผู้เช่า: ${escHtml(displayTenant)}</span>
                         </div>
                         <div class="text-end">
-                            <div style="font-size: 0.85rem; color: #64748b;">เลขที่: ${invNo}</div>
+                            <div style="font-size: 0.85rem; color: #64748b;">เลขที่: ${escHtml(invNo)}</div>
                             <span style="font-size: 1.05rem; font-weight: 600;">ประจำเดือน: ${thaiMonth(b.month)}</span>
                         </div>
                     </div>
@@ -3684,12 +3785,12 @@ const app = {
                     <div class="col-8">
                         <div class="p-3 bg-light rounded-4 border" style="font-size: 0.9rem;">
                             <div class="fw-bold mb-2 text-primary"><i class="fas fa-university me-1"></i> ช่องทางชำระเงิน (โอนเงินผ่านธนาคาร)</div>
-                            <div><strong>ธนาคาร:</strong> ${bankName}</div>
-                            <div><strong>ชื่อบัญชี:</strong> ${accName}</div>
-                            <div><strong>เลขที่บัญชี:</strong> <span class="fw-bold fs-6">${accNo}</span></div>
+                            <div><strong>ธนาคาร:</strong> ${escHtml(bankName)}</div>
+                            <div><strong>ชื่อบัญชี:</strong> ${escHtml(accName)}</div>
+                            <div><strong>เลขที่บัญชี:</strong> <span class="fw-bold fs-6">${escHtml(accNo)}</span></div>
                             <hr class="my-2">
                             <div class="text-success small fw-bold">
-                                <i class="fab fa-line"></i> ส่งสลิปการโอนเงินไปที่ Line ID: ${lineId}
+                                <i class="fab fa-line"></i> ส่งสลิปการโอนเงินไปที่ Line ID: ${escHtml(lineId)}
                             </div>
                         </div>
                     </div>
@@ -3706,6 +3807,7 @@ const app = {
 
     printInvoice: (id) => {
         const b = data.bills.find(x => x.id === id);
+        if (!b) return;
         const invoiceHTML = app.generateInvoiceHTML(b);
         const modalContent = `
              <div class="modal-header no-print border-0 pb-0">
@@ -3725,7 +3827,7 @@ const app = {
         `;
         const modalEl = document.querySelector('#invoiceModal .modal-content');
         modalEl.innerHTML = modalContent;
-        new bootstrap.Modal(document.getElementById('invoiceModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('invoiceModal')).show();
     },
 
     downloadSingleInvoice: async (id) => {
@@ -3783,10 +3885,10 @@ const app = {
             const roomCount = data.rooms.filter(r => r.building === b.name).length;
             html1 += `
                 <tr>
-                    <td><strong>${b.name}</strong></td>
+                    <td><strong>${escHtml(b.name)}</strong></td>
                     <td>${b.floors}</td>
                     <td><span class="badge bg-light text-dark border">${roomCount} ห้อง</span></td>
-                    <td><button class="btn btn-sm btn-outline-primary rounded-pill px-3" onclick="app.prepAddRoom('${b.name}')"><i class="fas fa-plus"></i> เพิ่มห้อง</button></td>
+                    <td><button class="btn btn-sm btn-outline-primary rounded-pill px-3" onclick="app.prepAddRoom('${escJs(b.name)}')"><i class="fas fa-plus"></i> เพิ่มห้อง</button></td>
                     <td class="text-end"><button class="btn btn-sm btn-light rounded-circle text-danger" onclick="app.delBuilding(${b.id})"><i class="fas fa-trash"></i></button></td>
                 </tr>
             `;
@@ -3798,20 +3900,21 @@ const app = {
         data.rooms.forEach(r => {
              html2 += `
                 <tr>
-                    <td><strong>${r.id}</strong></td>
-                    <td>${r.building}</td>
-                    <td>ชั้น ${r.floor}</td>
+                    <td><strong>${escHtml(r.id)}</strong></td>
+                    <td>${escHtml(r.building)}</td>
+                    <td>ชั้น ${escHtml(r.floor)}</td>
                     <td class="text-center">
-                        <button class="btn btn-sm btn-light rounded-circle" onclick="app.moveRoom('${r.id}', -1)">⬇️</button>
-                        <button class="btn btn-sm btn-light rounded-circle" onclick="app.moveRoom('${r.id}', 1)">⬆️</button>
+                        <button class="btn btn-sm btn-light rounded-circle" onclick="app.moveRoom('${escJs(r.id)}', -1)">⬆️</button>
+                        <button class="btn btn-sm btn-light rounded-circle" onclick="app.moveRoom('${escJs(r.id)}', 1)">⬇️</button>
                     </td>
-                    <td class="text-end"><button class="btn btn-sm btn-light rounded-circle text-danger" onclick="app.delRoom('${r.id}')"><i class="fas fa-trash"></i></button></td>
+                    <td class="text-end"><button class="btn btn-sm btn-light rounded-circle text-danger" onclick="app.delRoom('${escJs(r.id)}')"><i class="fas fa-trash"></i></button></td>
                 </tr>`;
         });
         roomBody.innerHTML = html2 || '<tr><td colspan="5" class="text-center text-muted">ยังไม่มีห้องพัก</td></tr>';
 
         const sel = document.getElementById('add-room-build');
-        sel.innerHTML = data.buildings.map(b => `<option value="${b.name}">อาคาร ${b.name}</option>`).join('');
+        sel.innerHTML = data.buildings.map(b => `<option value="${escHtml(b.name)}">อาคาร ${escHtml(b.name)}</option>`).join('');
+        app.updateCloudBadge(isCloudActive);
     },
 
     addBuilding: () => {
@@ -3909,7 +4012,7 @@ const app = {
         document.getElementById('bf-room-id').value = roomId; 
         document.getElementById('bf-booking-id').value = bId || '';
         document.getElementById('bf-cust-error').classList.add('d-none');
-        document.getElementById('bf-cust').innerHTML = '<option value="">-- กรุณาเลือกผู้เช่า --</option>' + data.customers.map(c => `<option value="${c.id}">${c.name} (${c.phone || '-'})</option>`).join('');
+        document.getElementById('bf-cust').innerHTML = '<option value="">-- กรุณาเลือกผู้เช่า --</option>' + data.customers.map(c => `<option value="${c.id}">${escHtml(c.name)} (${escHtml(c.phone || '-')})</option>`).join('');
         
         if (booking) {
             document.getElementById('bf-cust').value = booking.customerId;
@@ -3934,7 +4037,7 @@ const app = {
         }
         app.toggleBfFields(); 
         app.calcBfTotal(); 
-        new bootstrap.Modal(document.getElementById('bookingFormModal')).show();
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('bookingFormModal')).show();
     },
 
     toggleBfFields: () => {
@@ -3999,7 +4102,8 @@ const app = {
 
         if (bId) { 
             const idx = data.bookings.findIndex(b => b.id == bId); 
-            data.bookings[idx] = { ...data.bookings[idx], ...payload }; 
+            if (idx > -1) data.bookings[idx] = { ...data.bookings[idx], ...payload };
+            else data.bookings.push(payload);
         } else { 
             data.bookings.push(payload); 
         }
@@ -4015,7 +4119,7 @@ const app = {
         });
 
         const rIdx = data.rooms.findIndex(r => r.id == rId); 
-        data.rooms[rIdx].status = roomStatus; 
+        if (rIdx > -1) data.rooms[rIdx].status = roomStatus; 
 
         db.save('bookings', data.bookings); 
         db.save('rooms', data.rooms);
@@ -4035,7 +4139,7 @@ const app = {
         if (bIdx > -1) data.bookings[bIdx].status = 'completed';
         
         const rIdx = data.rooms.findIndex(r => r.id === rid); 
-        data.rooms[rIdx].status = 'available';
+        if (rIdx > -1) data.rooms[rIdx].status = 'available';
 
         db.save('bookings', data.bookings); 
         db.save('rooms', data.rooms);
@@ -4046,7 +4150,9 @@ const app = {
     },
 
     setMaintenance: (rid) => { 
-        data.rooms.find(r => r.id == rid).status = 'maintenance'; 
+        const room = data.rooms.find(r => r.id == rid);
+        if (!room) return;
+        room.status = 'maintenance'; 
         db.save('rooms', data.rooms); 
         bootstrap.Modal.getInstance(document.getElementById('roomProfileModal'))?.hide(); 
         app.toast('ปรับสถานะ', `ห้อง ${rid} ปิดปรับปรุงแล้ว`, 'info');
@@ -4055,7 +4161,9 @@ const app = {
     },
 
     setAvailable: (rid) => { 
-        data.rooms.find(r => r.id == rid).status = 'available'; 
+        const room = data.rooms.find(r => r.id == rid);
+        if (!room) return;
+        room.status = 'available'; 
         db.save('rooms', data.rooms); 
         bootstrap.Modal.getInstance(document.getElementById('roomProfileModal'))?.hide(); 
         app.toast('เปิดห้องสำเร็จ', `ห้อง ${rid} พร้อมเปิดรับผู้เช่าแล้ว`, 'success');
@@ -4239,7 +4347,7 @@ const app = {
                 data: {
                     labels: ['ค่าเช่าห้อง', 'ค่าไฟฟ้า', 'ค่าน้ำประปา', 'อื่นๆ'],
                     datasets: [{
-                        data: [rentSum || 1, elecSum, waterSum, otherSum],
+                        data: [rentSum, elecSum, waterSum, otherSum],
                         backgroundColor: ['#2563eb', '#f59e0b', '#06b6d4', '#8b5cf6'],
                         borderWidth: state.isDarkMode ? 2 : 3,
                         borderColor: state.isDarkMode ? '#111827' : '#ffffff'
@@ -4263,11 +4371,6 @@ const app = {
                 }
             });
         }
-    },
-
-    // --- MOCK DATA GENERATOR (DISABLED) ---
-    generateTestTenants: () => {
-        app.alertDialog('ฟังก์ชันถูกปิดใช้งาน', 'ฟังก์ชันสร้างข้อมูลจำลองถูกปิดใช้งานเพื่อป้องกันข้อมูลจำลองปะปนกับข้อมูลจริง', 'info');
     },
 
     clearAllData: async () => {
@@ -4387,7 +4490,14 @@ const app = {
             if (!firebase.apps.length) {
                 firebaseApp = firebase.initializeApp(config);
             } else {
-                firebaseApp = firebase.app();
+                const existing = firebase.app();
+                if (existing.options.apiKey !== config.apiKey || existing.options.projectId !== config.projectId) {
+                    app.unsubscribeFirestoreListeners();
+                    await existing.delete();
+                    firebaseApp = firebase.initializeApp(config);
+                } else {
+                    firebaseApp = existing;
+                }
             }
 
             firestoreDb = firebase.firestore();
@@ -4419,80 +4529,33 @@ const app = {
         }
     },
 
+    unsubscribeFirestoreListeners: () => {
+        firestoreUnsubs.forEach(unsub => { try { unsub(); } catch (e) {} });
+        firestoreUnsubs = [];
+    },
+
     setupFirestoreRealtimeListeners: () => {
         if (!firestoreDb) return;
+        app.unsubscribeFirestoreListeners();
 
-        firestoreDb.collection('buildings').onSnapshot(snapshot => {
-            if (!snapshot.empty) {
-                const list = [];
-                snapshot.forEach(doc => list.push(doc.data()));
-                if (list.length > 0) {
-                    isSyncingFromCloud = true;
-                    data.buildings = list;
-                    localStorage.setItem('hommy_buildings', JSON.stringify(list));
-                    isSyncingFromCloud = false;
-                    app.renderCurrentView();
+        ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach(col => {
+            const unsub = firestoreDb.collection(col).onSnapshot(snapshot => {
+                if (!snapshot.empty) {
+                    const list = [];
+                    snapshot.forEach(doc => list.push(doc.data()));
+                    if (list.length > 0) {
+                        isSyncingFromCloud = true;
+                        data[col] = list;
+                        localStorage.setItem('hommy_' + col, JSON.stringify(list));
+                        isSyncingFromCloud = false;
+                        app.renderCurrentView();
+                    }
                 }
-            }
-        }, err => console.warn("Firestore buildings sync:", err));
+            }, err => console.warn(`Firestore ${col} sync:`, err));
+            firestoreUnsubs.push(unsub);
+        });
 
-        firestoreDb.collection('rooms').onSnapshot(snapshot => {
-            if (!snapshot.empty) {
-                const list = [];
-                snapshot.forEach(doc => list.push(doc.data()));
-                if (list.length > 0) {
-                    isSyncingFromCloud = true;
-                    data.rooms = list;
-                    localStorage.setItem('hommy_rooms', JSON.stringify(list));
-                    isSyncingFromCloud = false;
-                    app.renderCurrentView();
-                }
-            }
-        }, err => console.warn("Firestore rooms sync:", err));
-
-        firestoreDb.collection('customers').onSnapshot(snapshot => {
-            if (!snapshot.empty) {
-                const list = [];
-                snapshot.forEach(doc => list.push(doc.data()));
-                if (list.length > 0) {
-                    isSyncingFromCloud = true;
-                    data.customers = list;
-                    localStorage.setItem('hommy_customers', JSON.stringify(list));
-                    isSyncingFromCloud = false;
-                    app.renderCurrentView();
-                }
-            }
-        }, err => console.warn("Firestore customers sync:", err));
-
-        firestoreDb.collection('bookings').onSnapshot(snapshot => {
-            if (!snapshot.empty) {
-                const list = [];
-                snapshot.forEach(doc => list.push(doc.data()));
-                if (list.length > 0) {
-                    isSyncingFromCloud = true;
-                    data.bookings = list;
-                    localStorage.setItem('hommy_bookings', JSON.stringify(list));
-                    isSyncingFromCloud = false;
-                    app.renderCurrentView();
-                }
-            }
-        }, err => console.warn("Firestore bookings sync:", err));
-
-        firestoreDb.collection('bills').onSnapshot(snapshot => {
-            if (!snapshot.empty) {
-                const list = [];
-                snapshot.forEach(doc => list.push(doc.data()));
-                if (list.length > 0) {
-                    isSyncingFromCloud = true;
-                    data.bills = list;
-                    localStorage.setItem('hommy_bills', JSON.stringify(list));
-                    isSyncingFromCloud = false;
-                    app.renderCurrentView();
-                }
-            }
-        }, err => console.warn("Firestore bills sync:", err));
-
-        firestoreDb.collection('config').doc('general').onSnapshot(doc => {
+        const unsubConf = firestoreDb.collection('config').doc('general').onSnapshot(doc => {
             if (doc.exists) {
                 const conf = doc.data();
                 if (conf) {
@@ -4504,6 +4567,7 @@ const app = {
                 }
             }
         }, err => console.warn("Firestore config sync:", err));
+        firestoreUnsubs.push(unsubConf);
     },
 
     syncToCloud: async (k, v) => {
@@ -4553,7 +4617,11 @@ const app = {
                 try {
                     configObj = JSON.parse(jsonPart);
                 } catch (e) {
-                    configObj = (new Function(`return ${jsonPart};`))();
+                    const normalized = jsonPart
+                        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+                        .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"')
+                        .replace(/,\s*([}\]])/g, '$1');
+                    configObj = JSON.parse(normalized);
                 }
             } else {
                 throw new Error("รูปแบบไม่ถูกต้อง");
@@ -4595,6 +4663,7 @@ const app = {
     },
 
     disconnectFirebase: () => {
+        app.unsubscribeFirestoreListeners();
         localStorage.removeItem('hommy_firebase_config');
         isCloudActive = false;
         firestoreDb = null;
@@ -4645,44 +4714,24 @@ const app = {
         });
 
         try {
-            const batch = firestoreDb.batch();
-
-            if (targetData.buildings) {
-                targetData.buildings.forEach(b => {
-                    const ref = firestoreDb.collection('buildings').doc(toDocId(b.id));
-                    batch.set(ref, b, { merge: true });
-                });
-            }
-            if (targetData.rooms) {
-                targetData.rooms.forEach(r => {
-                    const ref = firestoreDb.collection('rooms').doc(toDocId(r.id));
-                    batch.set(ref, r, { merge: true });
-                });
-            }
-            if (targetData.customers) {
-                targetData.customers.forEach(c => {
-                    const ref = firestoreDb.collection('customers').doc(toDocId(c.id));
-                    batch.set(ref, c, { merge: true });
-                });
-            }
-            if (targetData.bookings) {
-                targetData.bookings.forEach(bk => {
-                    const ref = firestoreDb.collection('bookings').doc(toDocId(bk.id));
-                    batch.set(ref, bk, { merge: true });
-                });
-            }
-            if (targetData.bills) {
-                targetData.bills.forEach(bill => {
-                    const ref = firestoreDb.collection('bills').doc(toDocId(bill.id));
-                    batch.set(ref, bill, { merge: true });
-                });
-            }
+            const ops = [];
+            ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach(col => {
+                if (Array.isArray(targetData[col])) {
+                    targetData[col].forEach(item => {
+                        ops.push({ ref: firestoreDb.collection(col).doc(toDocId(item.id)), data: item });
+                    });
+                }
+            });
             if (targetData.config) {
-                const ref = firestoreDb.collection('config').doc('general');
-                batch.set(ref, targetData.config, { merge: true });
+                ops.push({ ref: firestoreDb.collection('config').doc('general'), data: targetData.config });
             }
 
-            await batch.commit();
+            const chunkSize = 400;
+            for (let i = 0; i < ops.length; i += chunkSize) {
+                const batch = firestoreDb.batch();
+                ops.slice(i, i + chunkSize).forEach(op => batch.set(op.ref, op.data, { merge: true }));
+                await batch.commit();
+            }
 
             Swal.fire({
                 title: 'อัปโหลดสำเร็จ!',
@@ -4866,8 +4915,8 @@ const app = {
                 </div>
             `,
             input: 'password',
-            inputPlaceholder: 'กรอกรหัสผ่านถอดรหัส (ค่าเริ่มต้น: chumchuen2026)',
-            inputValue: 'chumchuen2026',
+            inputPlaceholder: 'กรอกรหัสผ่านถอดรหัสข้อมูลสำรอง',
+            inputValue: '',
             showCancelButton: true,
             confirmButtonText: '<i class="fas fa-unlock me-1"></i> ถอดรหัสข้อมูล',
             confirmButtonColor: '#3b82f6',
@@ -4930,8 +4979,8 @@ const app = {
             title: '🔒 ส่งออก backup-seed.js เข้ารหัสใหม่',
             html: 'กรุณากำหนดรหัสผ่านสำหรับการเข้ารหัสข้อมูลระบบปัจจุบัน (256-bit AES-GCM) เพื่อนำไปอัปโหลดขึ้น GitHub อย่างปลอดภัย:',
             input: 'password',
-            inputPlaceholder: 'กำหนดรหัสผ่าน (เช่น chumchuen2026)',
-            inputValue: 'chumchuen2026',
+            inputPlaceholder: 'กำหนดรหัสผ่านสำหรับเข้ารหัสไฟล์',
+            inputValue: '',
             showCancelButton: true,
             confirmButtonText: 'เข้ารหัสและดาวน์โหลด',
             confirmButtonColor: '#10b981',
