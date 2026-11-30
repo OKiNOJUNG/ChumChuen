@@ -2130,12 +2130,12 @@ const haptic = {
 
 // --- FIREBASE CLOUD FIRESTORE ARCHITECTURE (chumchuen-42e2c) ---
 const DEFAULT_FIREBASE_CONFIG = {
-    apiKey: "",
+    apiKey: "AIzaSyAosaqbSN4sW0VEs0amm2WQPeQt98xy3aU",
     authDomain: "chumchuen-42e2c.firebaseapp.com",
     projectId: "chumchuen-42e2c",
-    storageBucket: "chumchuen-42e2c.appspot.com",
-    messagingSenderId: "chumchuen-42e2c",
-    appId: "1:chumchuen-42e2c:web:chumchuen"
+    storageBucket: "chumchuen-42e2c.firebasestorage.app",
+    messagingSenderId: "176810407841",
+    appId: "1:176810407841:web:eaa5dd05c29e17eb44bde0"
 };
 
 let firebaseApp = null;
@@ -4467,7 +4467,9 @@ const app = {
     },
 
     initFirebase: async () => {
+        app._lastFirebaseError = '';
         if (typeof firebase === 'undefined') {
+            app._lastFirebaseError = 'โหลด Firebase SDK ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต';
             app.updateCloudBadge(false, 'SDK ไม่พร้อม');
             return false;
         }
@@ -4479,11 +4481,20 @@ const app = {
         }
 
         try {
-            const config = JSON.parse(rawConfig);
-            if (!config.apiKey || !config.projectId) {
+            let config = JSON.parse(rawConfig);
+            if (!(config.apiKey || '').trim() && DEFAULT_FIREBASE_CONFIG.apiKey) {
+                config = { ...DEFAULT_FIREBASE_CONFIG };
+                localStorage.setItem('hommy_firebase_config', JSON.stringify(config, null, 2));
+            }
+            const apiKey = (config.apiKey || '').trim();
+            const projectId = (config.projectId || '').trim();
+            if (!apiKey || !projectId) {
+                app._lastFirebaseError = 'ยังไม่ได้ใส่ apiKey หรือ projectId';
                 app.updateCloudBadge(false, 'ยังไม่ใส่ Key');
                 return false;
             }
+            config.apiKey = apiKey;
+            config.projectId = projectId;
 
             app.updateCloudBadge(false, 'กำลังเชื่อมต่อ...');
 
@@ -4513,7 +4524,19 @@ const app = {
                 try {
                     await firebase.auth().signInAnonymously();
                 } catch (authErr) {
-                    console.warn("Anonymous sign-in:", authErr.message);
+                    const code = authErr.code || '';
+                    if (code === 'auth/operation-not-allowed') {
+                        app._lastFirebaseError = 'ยังไม่ได้เปิดใช้งาน Anonymous Authentication ใน Firebase Console (Authentication > Sign-in method > Anonymous)';
+                    } else if (code === 'auth/unauthorized-domain') {
+                        app._lastFirebaseError = `โดเมนนี้ (${location.hostname}) ยังไม่ได้รับอนุญาตใน Firebase Console (Authentication > Settings > Authorized domains)`;
+                    } else if (code === 'auth/api-key-not-valid' || code === 'auth/invalid-api-key') {
+                        app._lastFirebaseError = 'apiKey ไม่ถูกต้อง กรุณาคัดลอกใหม่จาก Firebase Console';
+                    } else {
+                        app._lastFirebaseError = authErr.message || code || 'Authentication ล้มเหลว';
+                    }
+                    isCloudActive = false;
+                    app.updateCloudBadge(false, 'เชื่อมต่อผิดพลาด');
+                    return false;
                 }
             }
 
@@ -4523,6 +4546,7 @@ const app = {
             return true;
         } catch (err) {
             console.warn("Firebase init error:", err);
+            app._lastFirebaseError = err.message || String(err);
             isCloudActive = false;
             app.updateCloudBadge(false, 'เชื่อมต่อผิดพลาด');
             return false;
@@ -4612,8 +4636,17 @@ const app = {
 
         try {
             let configObj;
-            if (raw.includes('{') && raw.includes('}')) {
-                const jsonPart = raw.substring(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+            if (/^AIza[0-9A-Za-z_-]{20,}$/.test(raw)) {
+                configObj = { ...DEFAULT_FIREBASE_CONFIG, apiKey: raw };
+            } else {
+                const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+                const blockMatch = cleaned.match(/\{[^{}]*(?:apiKey|projectId)[^{}]*\}/);
+                const firstBrace = cleaned.indexOf('{');
+                const lastBrace = cleaned.lastIndexOf('}');
+                if (!blockMatch && (firstBrace === -1 || lastBrace <= firstBrace)) {
+                    throw new Error("รูปแบบไม่ถูกต้อง");
+                }
+                const jsonPart = blockMatch ? blockMatch[0] : cleaned.substring(firstBrace, lastBrace + 1);
                 try {
                     configObj = JSON.parse(jsonPart);
                 } catch (e) {
@@ -4623,24 +4656,34 @@ const app = {
                         .replace(/,\s*([}\]])/g, '$1');
                     configObj = JSON.parse(normalized);
                 }
-            } else {
-                throw new Error("รูปแบบไม่ถูกต้อง");
             }
 
+            configObj.projectId = (configObj.projectId || '').trim();
+            configObj.apiKey = (configObj.apiKey || '').trim();
             if (!configObj.projectId) {
                 throw new Error("Config ต้องมี projectId เช่น chumchuen-42e2c");
+            }
+            if (!configObj.apiKey) {
+                throw new Error("ยังไม่ได้ใส่ apiKey — กรุณาคัดลอก firebaseConfig (หรือรหัส AIzaSy...) จาก Firebase Console มาวาง");
             }
 
             localStorage.setItem('hommy_firebase_config', JSON.stringify(configObj, null, 2));
 
+            let loadingActive = true;
             Swal.fire({
                 title: 'กำลังเชื่อมต่อ Cloud...',
-                html: `กำลังตรวจสอบการเชื่อมต่อกับโปรเจกต์ <code>${configObj.projectId}</code>...`,
+                html: `กำลังตรวจสอบการเชื่อมต่อกับโปรเจกต์ <code>${escHtml(configObj.projectId)}</code>...`,
                 allowOutsideClick: false,
-                didOpen: () => Swal.showLoading()
+                didOpen: () => { if (loadingActive) Swal.showLoading(); }
             });
 
-            const ok = await app.initFirebase();
+            let ok = false;
+            try {
+                ok = await app.initFirebase();
+            } finally {
+                loadingActive = false;
+                Swal.hideLoading();
+            }
             bootstrap.Modal.getInstance(document.getElementById('firebaseConfigModal'))?.hide();
 
             if (ok) {
@@ -4648,17 +4691,19 @@ const app = {
                     title: 'เชื่อมต่อสำเร็จ!',
                     text: `เชื่อมต่อกับ Cloud Firestore (${configObj.projectId}) เรียบร้อยแล้ว ระบบจะซิงค์ข้อมูลอัตโนมัติ`,
                     icon: 'success',
+                    confirmButtonText: 'ตกลง',
                     confirmButtonColor: '#10b981'
                 });
             } else {
                 Swal.fire({
                     title: 'เชื่อมต่อไม่สำเร็จ',
-                    html: 'โปรดตรวจสอบ <code>apiKey</code>, <code>projectId</code> หรือเปิดใช้งาน Anonymous Authentication ใน Firebase Console',
-                    icon: 'error'
+                    html: escHtml(app._lastFirebaseError || 'โปรดตรวจสอบ apiKey, projectId หรือเปิดใช้งาน Anonymous Authentication ใน Firebase Console'),
+                    icon: 'error',
+                    confirmButtonText: 'ตกลง'
                 });
             }
         } catch (err) {
-            Swal.fire({ title: 'Config ไม่ถูกต้อง', text: err.message, icon: 'error' });
+            Swal.fire({ title: 'Config ไม่ถูกต้อง', text: err.message, icon: 'error', confirmButtonText: 'ตกลง' });
         }
     },
 
@@ -4706,11 +4751,12 @@ const app = {
         });
         if (!confirm.isConfirmed) return;
 
+        let loadingActive = true;
         Swal.fire({
             title: 'กำลังอัปโหลดขึ้น Cloud...',
             html: `กำลังประมวลผล Atomic Batch <b>${totalCount}</b> รายการ...`,
             allowOutsideClick: false,
-            didOpen: () => Swal.showLoading()
+            didOpen: () => { if (loadingActive) Swal.showLoading(); }
         });
 
         try {
@@ -4733,6 +4779,8 @@ const app = {
                 await batch.commit();
             }
 
+            loadingActive = false;
+            Swal.hideLoading();
             Swal.fire({
                 title: 'อัปโหลดสำเร็จ!',
                 html: `นำข้อมูล <b>${totalCount}</b> รายการขึ้น Cloud Firestore (chumchuen-42e2c) ครบถ้วน 100% เรียบร้อยแล้ว`,
@@ -4740,6 +4788,8 @@ const app = {
                 confirmButtonColor: '#10b981'
             });
         } catch (err) {
+            loadingActive = false;
+            Swal.hideLoading();
             console.error("Migration error:", err);
             Swal.fire({
                 title: 'อัปโหลดไม่สำเร็จ',
@@ -4758,11 +4808,12 @@ const app = {
             });
         }
 
+        let loadingActive = true;
         Swal.fire({
             title: 'กำลังทดสอบ Cloud Database...',
             html: 'กำลังตรวจสอบการ บันทึก (CREATE) ➔ อ่าน (READ) ➔ ลบ (DELETE) บน Cloud Firestore...',
             allowOutsideClick: false,
-            didOpen: () => Swal.showLoading()
+            didOpen: () => { if (loadingActive) Swal.showLoading(); }
         });
 
         try {
@@ -4797,6 +4848,8 @@ const app = {
                 throw new Error("ข้อมูลทดสอบยังไม่ถูกลบออกจากฐานข้อมูล");
             }
 
+            loadingActive = false;
+            Swal.hideLoading();
             Swal.fire({
                 title: 'ทดสอบฐานข้อมูลผ่าน 100%!',
                 html: `
@@ -4812,6 +4865,8 @@ const app = {
                 confirmButtonColor: '#10b981'
             });
         } catch (err) {
+            loadingActive = false;
+            Swal.hideLoading();
             console.error("Test error:", err);
             Swal.fire({
                 title: 'ทดสอบไม่สำเร็จ',
@@ -4924,12 +4979,13 @@ const app = {
         });
         if (!pass) return null;
 
+        let loadingActive = true;
         try {
             Swal.fire({
                 title: 'กำลังถอดรหัส AES-256...',
                 text: 'กำลังคำนวณ PBKDF2 100,000 รอบ และตรวจสอบความถูกต้องของข้อมูล...',
                 allowOutsideClick: false,
-                didOpen: () => Swal.showLoading()
+                didOpen: () => { if (loadingActive) Swal.showLoading(); }
             });
 
             const decrypted = await app.decryptSeedData(pass);
@@ -4949,6 +5005,8 @@ const app = {
 
             const count = (data.buildings.length) + (data.rooms.length) + (data.customers.length) + (data.bookings.length) + (data.bills.length);
 
+            loadingActive = false;
+            Swal.hideLoading();
             Swal.fire({
                 title: 'ถอดรหัสสำเร็จ 100%!',
                 html: `
@@ -4964,6 +5022,8 @@ const app = {
             app.renderCurrentView();
             return decrypted;
         } catch (err) {
+            loadingActive = false;
+            Swal.hideLoading();
             console.error("Decryption error:", err);
             Swal.fire({
                 title: 'รหัสผ่านไม่ถูกต้อง',
@@ -4988,10 +5048,11 @@ const app = {
         });
         if (!pass) return;
 
+        let loadingActive = true;
         Swal.fire({
             title: 'กำลังเข้ารหัส AES-256...',
             allowOutsideClick: false,
-            didOpen: () => Swal.showLoading()
+            didOpen: () => { if (loadingActive) Swal.showLoading(); }
         });
 
         try {
@@ -5014,6 +5075,8 @@ const app = {
             a.click();
             URL.revokeObjectURL(url);
 
+            loadingActive = false;
+            Swal.hideLoading();
             Swal.fire({
                 title: 'เข้ารหัสสำเร็จ!',
                 text: 'ดาวน์โหลดไฟล์ backup-seed.js ที่เข้ารหัสเรียบร้อยแล้ว สามารถนำไปแทนที่และ Push ขึ้น Public GitHub ได้อย่างปลอดภัย 100%',
@@ -5021,6 +5084,8 @@ const app = {
                 confirmButtonColor: '#10b981'
             });
         } catch (err) {
+            loadingActive = false;
+            Swal.hideLoading();
             Swal.fire({ title: 'เข้ารหัสไม่สำเร็จ', text: err.message, icon: 'error' });
         }
     }
