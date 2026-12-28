@@ -1,0 +1,668 @@
+/* ==========================================================================
+   CHUMCHUEN HOMEY — SECURE FIREBASE CLOUD FIRESTORE & AES-256 SEED MODULE
+   - No Anonymous Auth
+   - No Auto-Connect Before Authenticated Login
+   - Explicit Offline Mode Persistence Across Reloads
+   ========================================================================== */
+(function (global) {
+  'use strict';
+
+  const {
+    toDocId,
+    escHtml,
+    safeJsonParse,
+    getStorageItem,
+    setStorageItem,
+    data,
+    state,
+    uiDialog,
+    toast
+  } = global.core;
+
+  let firebaseApp = null;
+  let firestoreDb = null;
+  let active = false;
+  let syncingFromCloud = false;
+  let unsubs = [];
+  let lastError = '';
+  let renderDebounceTimer = null;
+
+  const getSavedConfigObj = () => {
+    const raw = getStorageItem('firebase_config');
+    if (!raw) return null;
+    const obj = safeJsonParse(raw, null);
+    if (!obj || typeof obj !== 'object') return null;
+    return obj;
+  };
+
+  const hasValidCloudConfig = () => {
+    const cfg = getSavedConfigObj();
+    if (!cfg || cfg.disabled) return false;
+    return Boolean((cfg.apiKey || '').trim() && (cfg.projectId || '').trim());
+  };
+
+  const updateBadge = (isOnline, labelText) => {
+    const dot = document.getElementById('cloudStatusDot');
+    const label = document.getElementById('cloudStatusText');
+    const badgeCard = document.getElementById('cloudStatusBadgeCard');
+    const textCard = document.getElementById('cloudStatusTextCard');
+    const errBox = document.getElementById('cloudErrorAlert');
+
+    const text = labelText || (isOnline ? 'เชื่อมต่อแล้ว' : 'โหมดออฟไลน์ (Local)');
+    let dotStyle = 'background: var(--accent-maintenance);';
+    let badgeClass = 'status-badge status-maintenance';
+
+    if (isOnline) {
+      dotStyle = 'background: var(--accent-success);';
+      badgeClass = 'status-badge status-available';
+    } else if (text.includes('กำลัง')) {
+      dotStyle = 'background: var(--accent-warning);';
+      badgeClass = 'status-badge status-booked';
+    } else if (text.includes('ผิดพลาด')) {
+      dotStyle = 'background: var(--accent-danger);';
+      badgeClass = 'status-badge status-unpaid';
+    }
+
+    if (dot) dot.setAttribute('style', `width:9px;height:9px;border-radius:50%;display:inline-block;${dotStyle}`);
+    if (label) label.textContent = text;
+    if (badgeCard) badgeCard.className = badgeClass;
+    if (textCard) textCard.textContent = text;
+
+    if (errBox) {
+      if (lastError) {
+        errBox.classList.remove('d-none');
+        errBox.textContent = `สาเหตุล่าสุด: ${lastError}`;
+      } else {
+        errBox.classList.add('d-none');
+        errBox.textContent = '';
+      }
+    }
+  };
+
+  const unsubscribeAll = () => {
+    unsubs.forEach((fn) => {
+      try { fn(); } catch (_) {}
+    });
+    unsubs = [];
+  };
+
+  const ensureFirebaseApp = async () => {
+    lastError = '';
+    if (typeof global.firebase === 'undefined') {
+      lastError = 'โหลด Firebase SDK ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต';
+      updateBadge(false, 'SDK ไม่พร้อม');
+      return false;
+    }
+    const cfg = getSavedConfigObj();
+    if (!cfg || cfg.disabled || !(cfg.apiKey || '').trim() || !(cfg.projectId || '').trim()) {
+      lastError = cfg && cfg.disabled
+        ? ''
+        : 'ยังไม่ได้ตั้งค่า Firebase Config (apiKey และ projectId)';
+      updateBadge(false, 'โหมดออฟไลน์ (Local)');
+      return false;
+    }
+
+    try {
+      if (!global.firebase.apps.length) {
+        firebaseApp = global.firebase.initializeApp(cfg);
+      } else {
+        const existing = global.firebase.app();
+        if (existing.options.apiKey !== cfg.apiKey || existing.options.projectId !== cfg.projectId) {
+          unsubscribeAll();
+          await existing.delete();
+          firebaseApp = global.firebase.initializeApp(cfg);
+        } else {
+          firebaseApp = existing;
+        }
+      }
+      firestoreDb = global.firebase.firestore();
+      try {
+        await firestoreDb.enablePersistence({ synchronizeTabs: true });
+      } catch (_) {}
+      return true;
+    } catch (err) {
+      lastError = err.message || String(err);
+      active = false;
+      updateBadge(false, 'เชื่อมต่อผิดพลาด');
+      return false;
+    }
+  };
+
+  const scheduleViewRender = () => {
+    clearTimeout(renderDebounceTimer);
+    renderDebounceTimer = setTimeout(() => {
+      // Do not overwrite user input while actively typing inside utilities meter view
+      const activeEl = document.activeElement;
+      if (
+        state.currentView === 'utilities' &&
+        activeEl &&
+        activeEl.closest &&
+        activeEl.closest('#view-utilities')
+      ) {
+        return;
+      }
+      if (global.app && typeof global.app.renderCurrentView === 'function') {
+        global.app.renderCurrentView();
+      }
+    }, 150);
+  };
+
+  const setupRealtimeListeners = () => {
+    if (!firestoreDb) return;
+    unsubscribeAll();
+
+    ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach((col) => {
+      const unsub = firestoreDb.collection(col).onSnapshot(
+        (snapshot) => {
+          const list = [];
+          snapshot.forEach((doc) => list.push(doc.data()));
+          syncingFromCloud = true;
+          data[col] = list;
+          setStorageItem(col, JSON.stringify(list));
+          syncingFromCloud = false;
+          scheduleViewRender();
+        },
+        (err) => {
+          lastError = `ซิงค์ข้อมูล ${col} ไม่สำเร็จ: ${err.message}`;
+          updateBadge(false, 'สิทธิ์/ซิงค์ผิดพลาด');
+          toast('ซิงค์ Cloud ไม่สำเร็จ', `ไม่สามารถอ่าน ${col} ได้ (ตรวจสอบสิทธิ์ผู้ใช้และ Firestore Rules)`, 'warning');
+        }
+      );
+      unsubs.push(unsub);
+    });
+
+    const unsubConf = firestoreDb.collection('config').doc('general').onSnapshot(
+      (doc) => {
+        if (doc.exists) {
+          syncingFromCloud = true;
+          data.config = Object.assign({}, global.core.DEFAULT_CONFIG, doc.data() || {});
+          setStorageItem('config', JSON.stringify(data.config));
+          syncingFromCloud = false;
+          scheduleViewRender();
+        }
+      },
+      (err) => {
+        lastError = `ซิงค์การตั้งค่าไม่สำเร็จ: ${err.message}`;
+        updateBadge(false, 'สิทธิ์/ซิงค์ผิดพลาด');
+      }
+    );
+    unsubs.push(unsubConf);
+  };
+
+  const mapAuthError = (err) => {
+    const code = (err && err.code) || '';
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+    }
+    if (code === 'auth/invalid-email') return 'รูปแบบอีเมลไม่ถูกต้อง';
+    if (code === 'auth/too-many-requests') return 'ลองเข้าสู่ระบบผิดหลายครั้ง กรุณารอสักครู่';
+    if (code === 'auth/operation-not-allowed') return 'ยังไม่ได้เปิด Email/Password Authentication ใน Firebase Console';
+    if (code === 'auth/unauthorized-domain') return `โดเมน ${location.hostname} ยังไม่ได้รับอนุญาตใน Firebase Console`;
+    if (code === 'auth/api-key-not-valid' || code === 'auth/invalid-api-key') return 'Firebase apiKey ไม่ถูกต้อง';
+    return (err && err.message) || 'เข้าสู่ระบบ Cloud ไม่สำเร็จ';
+  };
+
+  const resolveUserRole = async (user) => {
+    const tokenResult = await user.getIdTokenResult(true);
+    const claims = tokenResult.claims || {};
+    if (claims.admin === true || claims.role === 'admin') return 'admin';
+    if (claims.role === 'staff' || claims.role === 'manager') return 'user';
+    if (firestoreDb) {
+      try {
+        const snap = await firestoreDb.collection('staff').doc(user.uid).get();
+        if (snap.exists) {
+          const role = (snap.data() || {}).role;
+          if (role === 'admin') return 'admin';
+          if (role === 'staff' || role === 'manager') return 'user';
+        }
+      } catch (_) {}
+    }
+    return null;
+  };
+
+  const signInWithEmail = async (email, password) => {
+    const ready = await ensureFirebaseApp();
+    if (!ready) return { ok: false, error: lastError || 'ยังไม่ได้ตั้งค่า Firebase Config' };
+    try {
+      updateBadge(false, 'กำลังยืนยันตัวตน...');
+      const cred = await global.firebase.auth().signInWithEmailAndPassword(email, password);
+      const resolvedRole = await resolveUserRole(cred.user);
+
+      if (!resolvedRole) {
+        await global.firebase.auth().signOut();
+        lastError = 'บัญชีนี้ยังไม่ได้รับสิทธิ์ (ต้องตั้งค่าเอกสาร staff/' + cred.user.uid + ' หรือ Custom Claims role: "admin" / "staff")';
+        updateBadge(false, 'ไม่มีสิทธิ์เข้าถึง');
+        return { ok: false, error: lastError };
+      }
+
+      active = true;
+      lastError = '';
+      updateBadge(true, 'เชื่อมต่อ Cloud แล้ว');
+      setupRealtimeListeners();
+      return { ok: true, role: resolvedRole, email: cred.user.email || email };
+    } catch (err) {
+      lastError = mapAuthError(err);
+      active = false;
+      updateBadge(false, 'เชื่อมต่อผิดพลาด');
+      return { ok: false, error: lastError };
+    }
+  };
+
+  const resumeAuthenticatedSession = async () => {
+    if (state.authMode !== 'cloud' || !hasValidCloudConfig()) {
+      updateBadge(false, 'โหมดออฟไลน์ (Local)');
+      return false;
+    }
+    const ready = await ensureFirebaseApp();
+    if (!ready) return false;
+
+    return new Promise((resolve) => {
+      const unsubAuth = global.firebase.auth().onAuthStateChanged(async (user) => {
+        unsubAuth();
+        if (!user || user.isAnonymous) {
+          active = false;
+          updateBadge(false, 'ต้องยืนยันตัวตนใหม่');
+          resolve(false);
+          return;
+        }
+        try {
+          const resolvedRole = await resolveUserRole(user);
+          if (!resolvedRole) {
+            await global.firebase.auth().signOut();
+            active = false;
+            updateBadge(false, 'ไม่มีสิทธิ์ Cloud');
+            resolve(false);
+            return;
+          }
+          state.userRole = resolvedRole;
+          state.userEmail = user.email || '';
+          active = true;
+          updateBadge(true, 'เชื่อมต่อ Cloud แล้ว');
+          setupRealtimeListeners();
+          resolve(true);
+        } catch (err) {
+          lastError = err.message || String(err);
+          active = false;
+          updateBadge(false, 'เชื่อมต่อผิดพลาด');
+          resolve(false);
+        }
+      });
+    });
+  };
+
+  const signOutCloud = async () => {
+    unsubscribeAll();
+    active = false;
+    try {
+      if (typeof global.firebase !== 'undefined' && global.firebase.apps.length && global.firebase.auth) {
+        await global.firebase.auth().signOut();
+      }
+    } catch (_) {}
+    updateBadge(false, 'โหมดออฟไลน์ (Local)');
+  };
+
+  const syncCollection = async (k, v) => {
+    if (!active || !firestoreDb || k === 'inquiries') return;
+    try {
+      if (k === 'config') {
+        const allowedKeys = [
+          'elecRate', 'waterRate', 'monthlyRent', 'dailyRate', 'deposit',
+          'bankName', 'accName', 'accNo', 'lineId',
+          'bankName2', 'accName2', 'accNo2', 'lineId2'
+        ];
+        const cleanCfg = {};
+        allowedKeys.forEach((key) => {
+          if (v[key] !== undefined) cleanCfg[key] = v[key];
+        });
+        await firestoreDb.collection('config').doc('general').set(cleanCfg, { merge: true });
+        return;
+      }
+      if (Array.isArray(v)) {
+        const chunkSize = 400;
+        for (let i = 0; i < v.length; i += chunkSize) {
+          const batch = firestoreDb.batch();
+          v.slice(i, i + chunkSize).forEach((item) => {
+            batch.set(firestoreDb.collection(k).doc(toDocId(item.id)), item, { merge: true });
+          });
+          await batch.commit();
+        }
+      }
+    } catch (err) {
+      lastError = `บันทึก ${k} ขึ้น Cloud ไม่สำเร็จ: ${err.message}`;
+      toast('ซิงค์ Cloud ขัดข้อง', `บันทึก ${k} ลงเครื่องแล้ว แต่ส่งขึ้น Cloud ไม่สำเร็จ`, 'warning');
+    }
+  };
+
+  const deleteDoc = async (col, id) => {
+    if (!active || !firestoreDb) return;
+    try {
+      await firestoreDb.collection(col).doc(toDocId(id)).delete();
+    } catch (err) {
+      lastError = `ลบข้อมูล ${col}/${id} บน Cloud ไม่สำเร็จ: ${err.message}`;
+      toast('ลบข้อมูลบน Cloud ไม่สำเร็จ', 'ลบในเครื่องแล้ว แต่ไม่สามารถลบบน Cloud ได้', 'warning');
+    }
+  };
+
+  const parseFirebaseConfigInput = (raw) => {
+    const cleaned = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace === -1 || lastBrace <= firstBrace) {
+      throw new Error('กรุณาวางอ็อบเจกต์ JSON ที่มีปีกกา { ... }');
+    }
+    const jsonPart = cleaned.substring(firstBrace, lastBrace + 1);
+    let obj;
+    try {
+      obj = JSON.parse(jsonPart);
+    } catch (_) {
+      const normalized = jsonPart
+        .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+        .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"')
+        .replace(/,\s*([}\]])/g, '$1');
+      obj = JSON.parse(normalized);
+    }
+    obj.apiKey = (obj.apiKey || '').trim();
+    obj.projectId = (obj.projectId || '').trim();
+    if (!obj.apiKey || !obj.projectId) {
+      throw new Error('Config ต้องมีทั้ง apiKey และ projectId');
+    }
+    delete obj.disabled;
+    return obj;
+  };
+
+  const openConfigModal = () => {
+    if (state.userRole && state.userRole !== 'admin') {
+      return uiDialog.alert('ไม่มีสิทธิ์เข้าถึง', 'การตั้งค่า Cloud เฉพาะผู้ดูแลระบบเท่านั้น', 'warning');
+    }
+    const cfg = getSavedConfigObj();
+    const input = document.getElementById('firebaseConfigInput');
+    if (input) {
+      input.value = cfg && !cfg.disabled ? JSON.stringify(cfg, null, 2) : '';
+    }
+    const errEl = document.getElementById('firebaseConfigError');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('d-none');
+    }
+    updateBadge(active);
+    const modalEl = document.getElementById('firebaseConfigModal');
+    if (modalEl && global.bootstrap) {
+      global.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+  };
+
+  const saveConfigFromModal = async () => {
+    const input = document.getElementById('firebaseConfigInput');
+    const errEl = document.getElementById('firebaseConfigError');
+    const raw = (input ? input.value : '').trim();
+
+    if (!raw) {
+      if (errEl) {
+        errEl.textContent = 'กรุณาวางค่า firebaseConfig JSON ก่อนบันทึก';
+        errEl.classList.remove('d-none');
+      }
+      return;
+    }
+
+    try {
+      const cfg = parseFirebaseConfigInput(raw);
+      if (errEl) errEl.classList.add('d-none');
+      setStorageItem('firebase_config', JSON.stringify(cfg, null, 2));
+      const modalEl = document.getElementById('firebaseConfigModal');
+      if (modalEl && global.bootstrap) global.bootstrap.Modal.getInstance(modalEl)?.hide();
+      lastError = '';
+      updateBadge(false, 'บันทึก Config แล้ว (พร้อมล็อกอิน Cloud)');
+      toast('บันทึก Firebase Config แล้ว', 'เข้าสู่ระบบด้วยบัญชี Email/Password เพื่อเปิดซิงค์ Cloud', 'success');
+    } catch (err) {
+      if (errEl) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('d-none');
+      }
+    }
+  };
+
+  const disconnect = async () => {
+    const confirmed = await uiDialog.confirm(
+      'สลับเป็นโหมดออฟไลน์?',
+      'ระบบจะหยุดเชื่อมต่อ Cloud และเก็บข้อมูลไว้ในเครื่องนี้เท่านั้น (จะไม่กลับมาเชื่อมต่อเองเมื่อรีโหลด)',
+      'ยืนยันใช้ออฟไลน์',
+      'warning',
+      false
+    );
+    if (!confirmed) return;
+
+    await signOutCloud();
+    setStorageItem('firebase_config', JSON.stringify({ disabled: true }));
+    lastError = '';
+    updateBadge(false, 'โหมดออฟไลน์ (Local)');
+    const modalEl = document.getElementById('firebaseConfigModal');
+    if (modalEl && global.bootstrap) global.bootstrap.Modal.getInstance(modalEl)?.hide();
+    toast('ปิดการเชื่อมต่อ Cloud แล้ว', 'ระบบทำงานแบบออฟไลน์บนเครื่องนี้เท่านั้น', 'info');
+  };
+
+  const uploadLocalToCloud = async () => {
+    if (!active || !firestoreDb) {
+      return uiDialog.alert(
+        'ยังไม่ได้เข้าสู่ระบบ Cloud',
+        'กรุณาตั้งค่า Firebase Config และเข้าสู่ระบบด้วยบัญชี Email/Password ที่มีสิทธิ์ Admin ก่อนอัปโหลด',
+        'warning'
+      );
+    }
+    const totalCount =
+      data.buildings.length + data.rooms.length + data.customers.length +
+      data.bookings.length + data.bills.length + 1;
+
+    const confirmed = await uiDialog.confirm(
+      'ยืนยันอัปโหลดข้อมูลขึ้น Cloud?',
+      `จะบันทึกข้อมูลทั้งหมด ${totalCount} รายการจากเครื่องนี้ขึ้น Cloud Firestore`,
+      'ยืนยันอัปโหลด',
+      'question',
+      false
+    );
+    if (!confirmed) return;
+
+    uiDialog.loading('กำลังอัปโหลดข้อมูล...', `กำลังประมวลผลทั้งหมด ${totalCount} รายการ`);
+    try {
+      const ops = [];
+      ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach((col) => {
+        data[col].forEach((item) => {
+          ops.push({ ref: firestoreDb.collection(col).doc(toDocId(item.id)), data: item });
+        });
+      });
+      ops.push({ ref: firestoreDb.collection('config').doc('general'), data: data.config });
+
+      const chunkSize = 400;
+      for (let i = 0; i < ops.length; i += chunkSize) {
+        const batch = firestoreDb.batch();
+        ops.slice(i, i + chunkSize).forEach((op) => batch.set(op.ref, op.data, { merge: true }));
+        await batch.commit();
+      }
+      uiDialog.close();
+      await uiDialog.alert('อัปโหลดสำเร็จ', `บันทึกข้อมูล ${totalCount} รายการขึ้น Cloud เรียบร้อยแล้ว`, 'success');
+    } catch (err) {
+      uiDialog.close();
+      await uiDialog.alert('อัปโหลดไม่สำเร็จ', err.message || 'ตรวจสอบสิทธิ์ผู้ใช้และกฎความปลอดภัยของ Firestore', 'error');
+    }
+  };
+
+  const ensureWebCrypto = () => {
+    if (!global.crypto || !global.crypto.subtle) {
+      throw new Error('เบราว์เซอร์ปิดใช้งานการเข้ารหัส AES-256 บน HTTP กรุณาเปิดเว็บผ่าน HTTPS หรือ localhost');
+    }
+  };
+
+  const decryptSeedPayload = async (seed, password) => {
+    ensureWebCrypto();
+    if (!seed || !seed.ciphertext || !seed.salt || !seed.iv) {
+      throw new Error('รูปแบบไฟล์สำรองเข้ารหัสไม่ถูกต้อง');
+    }
+    const saltBytes = Uint8Array.from(atob(seed.salt), (c) => c.charCodeAt(0));
+    const ivBytes = Uint8Array.from(atob(seed.iv), (c) => c.charCodeAt(0));
+    const cipherBytes = Uint8Array.from(atob(seed.ciphertext), (c) => c.charCodeAt(0));
+
+    const passKey = await global.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    const aesKey = await global.crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: saltBytes, iterations: seed.iterations || 100000, hash: 'SHA-256' },
+      passKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['decrypt']
+    );
+    try {
+      const decrypted = await global.crypto.subtle.decrypt({ name: 'AES-GCM', iv: ivBytes }, aesKey, cipherBytes);
+      return JSON.parse(new TextDecoder().decode(decrypted));
+    } catch (_) {
+      throw new Error('รหัสผ่านไม่ถูกต้อง หรือไฟล์ถูกแก้ไข');
+    }
+  };
+
+  const encryptDataPayload = async (obj, password) => {
+    ensureWebCrypto();
+    const saltBytes = global.crypto.getRandomValues(new Uint8Array(16));
+    const ivBytes = global.crypto.getRandomValues(new Uint8Array(12));
+    const passKey = await global.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveKey']
+    );
+    const aesKey = await global.crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+      passKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt']
+    );
+    const plainBytes = new TextEncoder().encode(JSON.stringify(obj));
+    const encryptedBuffer = await global.crypto.subtle.encrypt({ name: 'AES-GCM', iv: ivBytes }, aesKey, plainBytes);
+    const toB64 = (buf) => {
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return btoa(bin);
+    };
+    return {
+      version: 1,
+      algorithm: 'AES-GCM-256',
+      kdf: 'PBKDF2-SHA256',
+      iterations: 100000,
+      salt: toB64(saltBytes),
+      iv: toB64(ivBytes),
+      ciphertext: toB64(encryptedBuffer)
+    };
+  };
+
+  const importEncryptedSeedFile = async (input) => {
+    const file = input && input.files ? input.files[0] : null;
+    if (!file) return;
+    const text = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = (e) => resolve(e.target.result);
+      r.onerror = () => reject(new Error('อ่านไฟล์ไม่สำเร็จ'));
+      r.readAsText(file);
+    }).catch((err) => {
+      uiDialog.alert('อ่านไฟล์ไม่สำเร็จ', err.message, 'error');
+      return null;
+    });
+    input.value = '';
+    if (!text) return;
+
+    let seedObj;
+    try {
+      const firstBrace = text.indexOf('{');
+      const lastBrace = text.lastIndexOf('}');
+      if (firstBrace === -1 || lastBrace <= firstBrace) throw new Error('ไม่พบข้อมูลเข้ารหัสในไฟล์');
+      seedObj = JSON.parse(text.slice(firstBrace, lastBrace + 1));
+    } catch (err) {
+      return uiDialog.alert('ไฟล์ไม่ถูกต้อง', err.message, 'error');
+    }
+
+    const pass = await uiDialog.promptPassword(
+      'ถอดรหัสไฟล์สำรอง',
+      'กรอกรหัสผ่านสำหรับถอดรหัสไฟล์สำรองที่เลือก',
+      'รหัสผ่านถอดรหัส',
+      'ถอดรหัสและนำเข้า'
+    );
+    if (!pass) return;
+
+    uiDialog.loading('กำลังถอดรหัสข้อมูล...', 'กำลังตรวจสอบความถูกต้องด้วย AES-256-GCM');
+    try {
+      const decrypted = await decryptSeedPayload(seedObj, pass);
+      data.buildings = decrypted.buildings || [];
+      data.rooms = decrypted.rooms || [];
+      data.customers = decrypted.customers || [];
+      data.bookings = decrypted.bookings || [];
+      data.bills = decrypted.bills || [];
+      data.config = Object.assign({}, global.core.DEFAULT_CONFIG, decrypted.config || {});
+      ['buildings', 'rooms', 'customers', 'bookings', 'bills', 'config'].forEach((k) => {
+        global.core.db.save(k, data[k]);
+      });
+      uiDialog.close();
+      await uiDialog.alert('นำเข้าข้อมูลสำเร็จ', `โหลดข้อมูลห้องพัก ${data.rooms.length} ห้อง และผู้เช่า ${data.customers.length} รายการเรียบร้อยแล้ว`, 'success');
+      if (global.app) global.app.renderCurrentView();
+    } catch (err) {
+      uiDialog.close();
+      await uiDialog.alert('ถอดรหัสไม่สำเร็จ', escHtml(err.message), 'error');
+    }
+  };
+
+  const exportEncryptedSeed = async () => {
+    const pass = await uiDialog.promptPassword(
+      'ส่งออกไฟล์สำรองแบบเข้ารหัส',
+      'กำหนดรหัสผ่านสำหรับเข้ารหัส AES-256-GCM (ควรยาวอย่างน้อย 8 ตัวอักษร)',
+      'กำหนดรหัสผ่านเข้ารหัส',
+      'เข้ารหัสและดาวน์โหลด'
+    );
+    if (!pass) return;
+
+    uiDialog.loading('กำลังเข้ารหัสข้อมูล...', 'กำลังสร้างไฟล์สำรองเข้ารหัส AES-256-GCM');
+    try {
+      const payload = await encryptDataPayload({
+        buildings: data.buildings,
+        rooms: data.rooms,
+        customers: data.customers,
+        bookings: data.bookings,
+        bills: data.bills,
+        config: data.config
+      }, pass);
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `chumchuen_encrypted_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      uiDialog.close();
+      toast('ส่งออกสำเร็จ', 'ดาวน์โหลดไฟล์สำรองเข้ารหัสเรียบร้อยแล้ว', 'success');
+    } catch (err) {
+      uiDialog.close();
+      await uiDialog.alert('เข้ารหัสไม่สำเร็จ', err.message, 'error');
+    }
+  };
+
+  global.cloud = {
+    isActive: () => active,
+    isSyncing: () => syncingFromCloud,
+    hasValidCloudConfig,
+    getLastError: () => lastError,
+    updateBadge,
+    signInWithEmail,
+    resumeAuthenticatedSession,
+    signOutCloud,
+    syncCollection,
+    deleteDoc,
+    openConfigModal,
+    saveConfigFromModal,
+    disconnect,
+    uploadLocalToCloud,
+    importEncryptedSeedFile,
+    exportEncryptedSeed
+  };
+})(window);

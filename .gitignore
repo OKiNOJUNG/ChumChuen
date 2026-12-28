@@ -1,0 +1,11 @@
+# Never publish tenant PII backups or secrets to public repositories
+backup-seed.js
+*backup*.json
+*seed*.js
+.env
+.env.*
+*serviceAccount*.json
+*firebase-adminsdk*.json
+.firebase/
+firebase-debug.log
+firestore-debug.log
