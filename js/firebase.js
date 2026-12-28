@@ -53,18 +53,74 @@
     allowed.forEach((k) => {
       if (item[k] !== undefined) out[k] = item[k];
     });
+    if (col === 'buildings') {
+      out.floors = Math.min(100, Math.max(1, parseInt(out.floors, 10) || 1));
+    }
     if (col === 'bills') {
+      if (out.rent !== undefined && out.rent !== null) out.rent = Math.max(0, Number(out.rent) || 0);
+      if (out.total !== undefined && out.total !== null) out.total = Math.max(0, Number(out.total) || 0);
       ['elec', 'water'].forEach((m) => {
         if (out[m] && typeof out[m] === 'object') {
           const cleanM = {};
           ['prev', 'curr', 'units', 'rate', 'total'].forEach((mk) => {
-            if (out[m][mk] !== undefined) cleanM[mk] = out[m][mk];
+            if (out[m][mk] !== undefined && out[m][mk] !== null) {
+              cleanM[mk] = Math.max(0, Number(out[m][mk]) || 0);
+            }
           });
           out[m] = cleanM;
         }
       });
     }
+    if (col === 'config') {
+      ['elecRate', 'waterRate', 'monthlyRent', 'dailyRate', 'deposit'].forEach((nk) => {
+        if (out[nk] !== undefined) out[nk] = Math.max(0, Number(out[nk]) || 0);
+      });
+    }
     return out;
+  };
+
+  const applyBackupPayload = (json, mode = 'merge') => {
+    const cols = ['buildings', 'rooms', 'customers', 'bookings', 'bills'];
+    const addedCounts = {};
+    cols.forEach((col) => {
+      const incoming = Array.isArray(json[col]) ? json[col].map((item) => sanitizeDoc(col, item)) : [];
+      if (mode === 'replace') {
+        data[col] = incoming;
+        addedCounts[col] = incoming.length;
+      } else {
+        const existingIds = new Set(data[col].map((x) => String(x.id)));
+        const existingNames = col === 'buildings' ? new Set(data[col].map((x) => String(x.name || ''))) : null;
+        let added = 0;
+        incoming.forEach((item) => {
+          const dupId = existingIds.has(String(item.id));
+          const dupName = existingNames && existingNames.has(String(item.name || ''));
+          if (!dupId && !dupName) {
+            data[col].push(item);
+            existingIds.add(String(item.id));
+            if (existingNames) existingNames.add(String(item.name || ''));
+            added++;
+          }
+        });
+        addedCounts[col] = added;
+      }
+    });
+
+    if (json.config && typeof json.config === 'object') {
+      if (mode === 'replace') {
+        data.config = Object.assign({}, global.core.DEFAULT_CONFIG, json.config);
+      } else {
+        Object.keys(json.config).forEach((k) => {
+          if (data.config[k] === undefined || data.config[k] === '' || data.config[k] === null) {
+            data.config[k] = json.config[k];
+          }
+        });
+      }
+    }
+    reconcileBuildingsFromRooms();
+    ['buildings', 'rooms', 'customers', 'bookings', 'bills', 'config'].forEach((k) => {
+      global.core.db.save(k, data[k]);
+    });
+    return addedCounts;
   };
 
   const getSavedConfigObj = () => {
@@ -672,25 +728,51 @@
     );
     if (!pass) return;
 
-    uiDialog.loading('กำลังถอดรหัสข้อมูล...', 'กำลังตรวจสอบความถูกต้องด้วย AES-256-GCM');
+    uiDialog.loading('กำลังถอดรหัสข้อมูล...', 'กำลังตรวจสอบความถูกต้องของไฟล์สำรอง');
     try {
       const decrypted = await decryptSeedPayload(seedObj, pass);
-      data.buildings = decrypted.buildings || [];
-      data.rooms = decrypted.rooms || [];
-      data.customers = decrypted.customers || [];
-      data.bookings = decrypted.bookings || [];
-      data.bills = decrypted.bills || [];
-      data.config = Object.assign({}, global.core.DEFAULT_CONFIG, decrypted.config || {});
-      ['buildings', 'rooms', 'customers', 'bookings', 'bills', 'config'].forEach((k) => {
-        global.core.db.save(k, data[k]);
-      });
       uiDialog.close();
-      await uiDialog.alert('นำเข้าข้อมูลสำเร็จ', `โหลดข้อมูลห้องพัก ${data.rooms.length} ห้อง และผู้เช่า ${data.customers.length} รายการเรียบร้อยแล้ว`, 'success');
+      const mode = await chooseImportMode(file.name);
+      if (!mode) return;
+      const added = applyBackupPayload(decrypted, mode);
+      await uiDialog.alert(
+        'นำเข้าข้อมูลสำเร็จ',
+        mode === 'merge'
+          ? `ผสานข้อมูลเพิ่มแล้ว: อาคาร +${added.buildings}, ห้อง +${added.rooms}, ผู้เช่า +${added.customers}, สัญญา +${added.bookings}, บิล +${added.bills}`
+          : `แทนที่ข้อมูลสำเร็จ: ห้อง ${data.rooms.length}, ผู้เช่า ${data.customers.length}, บิล ${data.bills.length} รายการ`,
+        'success'
+      );
       if (global.app) global.app.renderCurrentView();
     } catch (err) {
       uiDialog.close();
       await uiDialog.alert('ถอดรหัสไม่สำเร็จ', escHtml(err.message), 'error');
     }
+  };
+
+  const chooseImportMode = async (fileName) => {
+    if (typeof global.Swal === 'undefined') {
+      return global.confirm(`นำเข้าไฟล์ "${fileName}" แบบผสานข้อมูลที่ขาดหรือไม่?`) ? 'merge' : null;
+    }
+    const res = await global.Swal.fire({
+      title: 'เลือกรูปแบบการนำเข้าไฟล์สำรอง',
+      text: `ไฟล์: ${fileName} — แนะนำ "ผสานเฉพาะที่ขาด" เพื่อเก็บห้อง/ผู้เช่าล่าสุดไว้ และเติมประวัติบิลกับอาคารที่ยังไม่มี`,
+      icon: 'question',
+      showDenyButton: true,
+      showCancelButton: true,
+      confirmButtonText: 'ผสานเฉพาะที่ขาด (แนะนำ)',
+      denyButtonText: 'แทนที่ทั้งหมด',
+      cancelButtonText: 'ยกเลิก',
+      buttonsStyling: false,
+      customClass: {
+        popup: 'glass-swal',
+        confirmButton: 'btn btn-primary px-3 me-2',
+        denyButton: 'btn btn-outline-danger px-3 me-2',
+        cancelButton: 'btn btn-surface px-3'
+      }
+    });
+    if (res.isConfirmed) return 'merge';
+    if (res.isDenied) return 'replace';
+    return null;
   };
 
   const exportEncryptedSeed = async () => {
@@ -733,6 +815,8 @@
     hasValidCloudConfig,
     getLastError: () => lastError,
     reconcileBuildingsFromRooms,
+    applyBackupPayload,
+    chooseImportMode,
     updateBadge,
     signInWithEmail,
     resumeAuthenticatedSession,

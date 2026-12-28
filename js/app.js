@@ -2791,14 +2791,8 @@
     importBackup: async (input) => {
       const file = input && input.files ? input.files[0] : null;
       if (!file) return;
-      const confirmed = await uiDialog.confirm(
-        'นำเข้าไฟล์สำรองข้อมูล?',
-        `ข้อมูลจากไฟล์ "${file.name}" จะแทนที่ข้อมูลปัจจุบันในเครื่องนี้ ต้องการดำเนินการต่อหรือไม่?`,
-        'ยืนยันนำเข้า',
-        'warning',
-        true
-      );
-      if (!confirmed) {
+      const mode = await global.cloud.chooseImportMode(file.name);
+      if (!mode) {
         input.value = '';
         return;
       }
@@ -2812,17 +2806,17 @@
         input.value = '';
         try {
           const json = JSON.parse(e.target.result);
-          if (!Array.isArray(json.rooms) || !Array.isArray(json.customers)) {
-            throw new Error('โครงสร้างไฟล์ไม่ถูกต้อง (ต้องมีรายการ rooms และ customers)');
+          if (!Array.isArray(json.rooms) && !Array.isArray(json.bills) && !Array.isArray(json.customers)) {
+            throw new Error('โครงสร้างไฟล์ไม่ถูกต้อง (ไม่พบรายการห้อง ผู้เช่า หรือบิล)');
           }
-          data.buildings = Array.isArray(json.buildings) ? json.buildings : [];
-          data.rooms = json.rooms;
-          data.customers = json.customers;
-          data.bookings = Array.isArray(json.bookings) ? json.bookings : [];
-          data.bills = Array.isArray(json.bills) ? json.bills : [];
-          data.config = Object.assign({}, DEFAULT_CONFIG, json.config || {});
-          ['buildings', 'rooms', 'customers', 'bookings', 'bills', 'config'].forEach((k) => db.save(k, data[k]));
-          await uiDialog.alert('กู้คืนข้อมูลสำเร็จ', `นำเข้าข้อมูลห้องพัก ${data.rooms.length} ห้อง และผู้เช่า ${data.customers.length} รายเรียบร้อย`, 'success');
+          const added = global.cloud.applyBackupPayload(json, mode);
+          await uiDialog.alert(
+            'นำเข้าข้อมูลสำเร็จ',
+            mode === 'merge'
+              ? `ผสานข้อมูลเพิ่มแล้ว: อาคาร +${added.buildings}, ห้อง +${added.rooms}, ผู้เช่า +${added.customers}, สัญญา +${added.bookings}, บิล +${added.bills}`
+              : `แทนที่ข้อมูลสำเร็จ: ห้อง ${data.rooms.length}, ผู้เช่า ${data.customers.length}, บิล ${data.bills.length} รายการ`,
+            'success'
+          );
           app.renderCurrentView();
         } catch (err) {
           uiDialog.alert('ไฟล์สำรองไม่ถูกต้อง', 'ตรวจสอบว่าเป็นไฟล์ JSON ที่ส่งออกจากระบบ (' + err.message + ')', 'error');
