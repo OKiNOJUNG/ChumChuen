@@ -298,6 +298,9 @@ h1, h2, h3, h4, h5, h6 {
   justify-content: center;
   font-size: 1.15rem;
   flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
 }
 
 /* Segmented Mode Tabs */

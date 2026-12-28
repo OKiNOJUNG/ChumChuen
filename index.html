@@ -49,7 +49,7 @@
     <header class="public-topbar">
       <div class="public-topbar-inner">
         <div class="brand-mark">
-          <span class="brand-icon" aria-hidden="true"><i class="fas fa-home"></i></span>
+          <span class="brand-icon secret-house-trigger" id="tenantHouseTrigger" onclick="app.handleSecretStaffTap()" aria-hidden="true"><i class="fas fa-home"></i></span>
           <div>
             <div class="fw-bold" style="font-size: 1.02rem;">Chumchuen Homey</div>
             <div class="text-muted-token" style="font-size: 0.75rem;">ที่พักรายวันและรายเดือน</div>
@@ -197,9 +197,6 @@
     <footer class="public-footer">
       <div class="public-footer-inner">
         <span>Chumchuen Homey</span>
-        <a href="#staff" class="staff-entry-link" onclick="app.showStaffLogin(); return false;">
-          <i class="fas fa-lock" aria-hidden="true"></i> สำหรับเจ้าหน้าที่
-        </a>
       </div>
     </footer>
   </div>

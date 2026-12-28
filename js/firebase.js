@@ -27,11 +27,55 @@
   let lastError = '';
   let renderDebounceTimer = null;
 
+  // Public client Web App configuration (access is strictly gated by Email/Password Auth + Firestore Rules)
+  const DEFAULT_FIREBASE_CONFIG = {
+    apiKey: 'AIzaSyAosaqbSN4sW0VEs0amm2WQPeQt98xy3aU',
+    authDomain: 'chumchuen-42e2c.firebaseapp.com',
+    projectId: 'chumchuen-42e2c',
+    storageBucket: 'chumchuen-42e2c.firebasestorage.app',
+    messagingSenderId: '176810407841',
+    appId: '1:176810407841:web:eaa5dd05c29e17eb44bde0'
+  };
+
+  const COLLECTION_FIELDS = {
+    buildings: ['id', 'name', 'floors'],
+    rooms: ['id', 'building', 'floor', 'status'],
+    customers: ['id', 'name', 'phone', 'idcard', 'document'],
+    bookings: ['id', 'roomId', 'customerId', 'type', 'occupants', 'rentPrice', 'deposit', 'otherCost', 'discount', 'checkInDate', 'checkOutDate', 'nights', 'remarks', 'status'],
+    bills: ['id', 'roomId', 'month', 'rent', 'otherCost', 'elec', 'water', 'total', 'status', 'tenantName'],
+    config: ['elecRate', 'waterRate', 'monthlyRent', 'dailyRate', 'deposit', 'bankName', 'accName', 'accNo', 'lineId', 'bankName2', 'accName2', 'accNo2', 'lineId2']
+  };
+
+  const sanitizeDoc = (col, item) => {
+    const allowed = COLLECTION_FIELDS[col];
+    if (!allowed || !item || typeof item !== 'object') return item;
+    const out = {};
+    allowed.forEach((k) => {
+      if (item[k] !== undefined) out[k] = item[k];
+    });
+    if (col === 'bills') {
+      ['elec', 'water'].forEach((m) => {
+        if (out[m] && typeof out[m] === 'object') {
+          const cleanM = {};
+          ['prev', 'curr', 'units', 'rate', 'total'].forEach((mk) => {
+            if (out[m][mk] !== undefined) cleanM[mk] = out[m][mk];
+          });
+          out[m] = cleanM;
+        }
+      });
+    }
+    return out;
+  };
+
   const getSavedConfigObj = () => {
     const raw = getStorageItem('firebase_config');
-    if (!raw) return null;
+    if (!raw) return Object.assign({}, DEFAULT_FIREBASE_CONFIG);
     const obj = safeJsonParse(raw, null);
-    if (!obj || typeof obj !== 'object') return null;
+    if (!obj || typeof obj !== 'object') return Object.assign({}, DEFAULT_FIREBASE_CONFIG);
+    if (obj.disabled) return obj;
+    if (!(obj.apiKey || '').trim() && !(obj.projectId || '').trim()) {
+      return Object.assign({}, DEFAULT_FIREBASE_CONFIG);
+    }
     return obj;
   };
 
@@ -147,6 +191,35 @@
     }, 150);
   };
 
+  const reconcileBuildingsFromRooms = () => {
+    if (!Array.isArray(data.rooms) || data.rooms.length === 0) return;
+    const byName = new Map();
+    data.buildings.forEach((b) => {
+      if (b && b.name) byName.set(String(b.name), b);
+    });
+    let changed = false;
+    data.rooms.forEach((r, idx) => {
+      const bName = String((r && r.building) || '').trim();
+      if (!bName) return;
+      const fl = Math.max(1, parseInt(r.floor, 10) || 1);
+      if (!byName.has(bName)) {
+        const created = { id: Date.now() + idx, name: bName, floors: fl };
+        data.buildings.push(created);
+        byName.set(bName, created);
+        changed = true;
+      } else {
+        const existing = byName.get(bName);
+        if (fl > (Number(existing.floors) || 1)) {
+          existing.floors = fl;
+          changed = true;
+        }
+      }
+    });
+    if (changed) {
+      setStorageItem('buildings', JSON.stringify(data.buildings));
+    }
+  };
+
   const setupRealtimeListeners = () => {
     if (!firestoreDb) return;
     unsubscribeAll();
@@ -154,18 +227,28 @@
     ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach((col) => {
       const unsub = firestoreDb.collection(col).onSnapshot(
         (snapshot) => {
+          // Never wipe existing local data when a cloud collection has not been populated yet
+          if (snapshot.empty) {
+            if (col === 'buildings') reconcileBuildingsFromRooms();
+            return;
+          }
           const list = [];
           snapshot.forEach((doc) => list.push(doc.data()));
-          syncingFromCloud = true;
-          data[col] = list;
-          setStorageItem(col, JSON.stringify(list));
-          syncingFromCloud = false;
-          scheduleViewRender();
+          if (list.length > 0) {
+            syncingFromCloud = true;
+            data[col] = list;
+            setStorageItem(col, JSON.stringify(list));
+            if (col === 'rooms' || col === 'buildings') {
+              reconcileBuildingsFromRooms();
+            }
+            syncingFromCloud = false;
+            scheduleViewRender();
+          }
         },
         (err) => {
           lastError = `ซิงค์ข้อมูล ${col} ไม่สำเร็จ: ${err.message}`;
           updateBadge(false, 'สิทธิ์/ซิงค์ผิดพลาด');
-          toast('ซิงค์ Cloud ไม่สำเร็จ', `ไม่สามารถอ่าน ${col} ได้ (ตรวจสอบสิทธิ์ผู้ใช้และ Firestore Rules)`, 'warning');
+          toast('ซิงค์ข้อมูลไม่สำเร็จ', `ไม่สามารถอ่าน ${col} ได้ กรุณาตรวจสอบสิทธิ์บัญชี`, 'warning');
         }
       );
       unsubs.push(unsub);
@@ -305,15 +388,8 @@
     if (!active || !firestoreDb || k === 'inquiries') return;
     try {
       if (k === 'config') {
-        const allowedKeys = [
-          'elecRate', 'waterRate', 'monthlyRent', 'dailyRate', 'deposit',
-          'bankName', 'accName', 'accNo', 'lineId',
-          'bankName2', 'accName2', 'accNo2', 'lineId2'
-        ];
-        const cleanCfg = {};
-        allowedKeys.forEach((key) => {
-          if (v[key] !== undefined) cleanCfg[key] = v[key];
-        });
+        const cleanCfg = sanitizeDoc('config', v);
+        if (!cleanCfg.bankName || !cleanCfg.accName || !cleanCfg.accNo) return;
         await firestoreDb.collection('config').doc('general').set(cleanCfg, { merge: true });
         return;
       }
@@ -322,14 +398,14 @@
         for (let i = 0; i < v.length; i += chunkSize) {
           const batch = firestoreDb.batch();
           v.slice(i, i + chunkSize).forEach((item) => {
-            batch.set(firestoreDb.collection(k).doc(toDocId(item.id)), item, { merge: true });
+            batch.set(firestoreDb.collection(k).doc(toDocId(item.id)), sanitizeDoc(k, item), { merge: true });
           });
           await batch.commit();
         }
       }
     } catch (err) {
-      lastError = `บันทึก ${k} ขึ้น Cloud ไม่สำเร็จ: ${err.message}`;
-      toast('ซิงค์ Cloud ขัดข้อง', `บันทึก ${k} ลงเครื่องแล้ว แต่ส่งขึ้น Cloud ไม่สำเร็จ`, 'warning');
+      lastError = `บันทึก ${k} ไม่สำเร็จ: ${err.message}`;
+      toast('ซิงค์ข้อมูลขัดข้อง', `บันทึก ${k} ลงเครื่องแล้ว แต่ส่งขึ้นเซิร์ฟเวอร์ไม่สำเร็จ`, 'warning');
     }
   };
 
@@ -463,13 +539,17 @@
 
     uiDialog.loading('กำลังอัปโหลดข้อมูล...', `กำลังประมวลผลทั้งหมด ${totalCount} รายการ`);
     try {
+      reconcileBuildingsFromRooms();
       const ops = [];
       ['buildings', 'rooms', 'customers', 'bookings', 'bills'].forEach((col) => {
         data[col].forEach((item) => {
-          ops.push({ ref: firestoreDb.collection(col).doc(toDocId(item.id)), data: item });
+          ops.push({ ref: firestoreDb.collection(col).doc(toDocId(item.id)), data: sanitizeDoc(col, item) });
         });
       });
-      ops.push({ ref: firestoreDb.collection('config').doc('general'), data: data.config });
+      const cleanCfg = sanitizeDoc('config', data.config);
+      if (cleanCfg.bankName && cleanCfg.accName && cleanCfg.accNo) {
+        ops.push({ ref: firestoreDb.collection('config').doc('general'), data: cleanCfg });
+      }
 
       const chunkSize = 400;
       for (let i = 0; i < ops.length; i += chunkSize) {
@@ -478,10 +558,10 @@
         await batch.commit();
       }
       uiDialog.close();
-      await uiDialog.alert('อัปโหลดสำเร็จ', `บันทึกข้อมูล ${totalCount} รายการขึ้น Cloud เรียบร้อยแล้ว`, 'success');
+      await uiDialog.alert('อัปโหลดสำเร็จ', `บันทึกข้อมูล ${ops.length} รายการขึ้นเซิร์ฟเวอร์เรียบร้อยแล้ว`, 'success');
     } catch (err) {
       uiDialog.close();
-      await uiDialog.alert('อัปโหลดไม่สำเร็จ', err.message || 'ตรวจสอบสิทธิ์ผู้ใช้และกฎความปลอดภัยของ Firestore', 'error');
+      await uiDialog.alert('อัปโหลดไม่สำเร็จ', err.message || 'ตรวจสอบสิทธิ์ผู้ใช้และข้อมูลก่อนลองใหม่', 'error');
     }
   };
 
@@ -652,6 +732,7 @@
     isSyncing: () => syncingFromCloud,
     hasValidCloudConfig,
     getLastError: () => lastError,
+    reconcileBuildingsFromRooms,
     updateBadge,
     signInWithEmail,
     resumeAuthenticatedSession,

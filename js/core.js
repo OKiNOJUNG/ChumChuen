@@ -54,13 +54,17 @@
 
   const getStorageItem = (key) => {
     const modern = localStorage.getItem(STORAGE_PREFIX + key);
-    if (modern !== null) return modern;
-    return localStorage.getItem(LEGACY_PREFIX + key);
+    const legacy = localStorage.getItem(LEGACY_PREFIX + key);
+    if (modern !== null && modern !== '' && modern !== '[]' && modern !== '{}') return modern;
+    if (legacy !== null && legacy !== '' && legacy !== '[]' && legacy !== '{}') return legacy;
+    return modern !== null ? modern : legacy;
   };
 
   const setStorageItem = (key, value) => {
     localStorage.setItem(STORAGE_PREFIX + key, value);
-    localStorage.removeItem(LEGACY_PREFIX + key);
+    if (value && value !== '[]' && value !== '{}') {
+      localStorage.removeItem(LEGACY_PREFIX + key);
+    }
   };
 
   const removeStorageItem = (key) => {

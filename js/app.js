@@ -38,6 +38,8 @@
   let currentLoginMode = 'cloud';
   let currentCustomerDocData = '';
   let lastTriggerEl = null;
+  let staffTapCount = 0;
+  let staffTapTimer = null;
 
   const setFieldError = (fieldId, message) => {
     const input = document.getElementById(fieldId);
@@ -125,18 +127,15 @@
       });
 
       window.addEventListener('hashchange', () => {
+        if (!state.userRole) return;
         const h = (location.hash || '').replace('#', '').toLowerCase();
-        if (!state.userRole) {
-          if (h === 'staff' || h === 'admin' || h === 'login') app.showStaffLogin(true);
-          else app.showTenantPortal(true);
-          return;
-        }
         if (VIEW_META[h] && h !== state.currentView) {
           app.nav(h, true);
         }
       });
 
       app.updateLocalPassHint();
+      global.cloud.reconcileBuildingsFromRooms();
       app.renderTenantPortal();
 
       // Restore authenticated session cleanly
@@ -144,16 +143,16 @@
       const savedRole = getStorageItem('role');
       const loggedIn = getStorageItem('logged_in') === 'true';
 
-      if (loggedIn && savedRole) {
+      if (loggedIn && savedRole && savedMode) {
         state.userRole = savedRole;
-        state.authMode = savedMode || 'local';
+        state.authMode = savedMode;
         state.userEmail = getStorageItem('user_email') || '';
         if (state.authMode === 'cloud') {
           const ok = await global.cloud.resumeAuthenticatedSession();
           if (!ok) {
             removeStorageItem('logged_in');
             state.userRole = null;
-            app.showStaffLogin(true);
+            app.showTenantPortal(true);
             return;
           }
         } else {
@@ -161,9 +160,7 @@
         }
         app.showApp();
       } else {
-        const h = (location.hash || '').replace('#', '').toLowerCase();
-        if (h === 'staff' || h === 'admin' || h === 'login') app.showStaffLogin(true);
-        else app.showTenantPortal(true);
+        app.showTenantPortal(true);
       }
     },
 
@@ -210,26 +207,34 @@
 
     clearFieldError: (prefix) => setFieldError(prefix, ''),
 
-    // --- SEPARATED PUBLIC TENANT PORTAL vs DEDICATED STAFF LOGIN ---
+    handleSecretStaffTap: () => {
+      staffTapCount += 1;
+      clearTimeout(staffTapTimer);
+      if (staffTapCount >= 5) {
+        staffTapCount = 0;
+        app.showStaffLogin();
+        return;
+      }
+      staffTapTimer = setTimeout(() => { staffTapCount = 0; }, 2500);
+    },
+
+    // --- SEPARATED PUBLIC TENANT PORTAL vs HIDDEN 5-TAP STAFF LOGIN ---
     showTenantPortal: (fromHash = false) => {
       document.getElementById('appSection').classList.add('d-none');
       document.getElementById('staffLoginSection').classList.add('d-none');
       document.getElementById('tenantPortalSection').classList.remove('d-none');
       document.title = 'Chumchuen Homey — ที่พักรายวันและรายเดือน';
-      if (!fromHash && location.hash && location.hash !== '#tenant') {
+      if (!fromHash && location.hash) {
         history.replaceState(null, '', location.pathname);
       }
       app.renderTenantPortal();
     },
 
-    showStaffLogin: (fromHash = false) => {
+    showStaffLogin: () => {
       document.getElementById('appSection').classList.add('d-none');
       document.getElementById('tenantPortalSection').classList.add('d-none');
       document.getElementById('staffLoginSection').classList.remove('d-none');
       document.title = 'เข้าสู่ระบบเจ้าหน้าที่ — Chumchuen Homey';
-      if (!fromHash && location.hash !== '#staff') {
-        location.hash = 'staff';
-      }
       app.updateLocalPassHint();
       app.setLoginMode(global.cloud.hasValidCloudConfig() ? 'cloud' : 'local');
     },
@@ -1916,10 +1921,8 @@
         water: { prev: wp, curr: wc, units: wUnits, rate: waterRate, total: wTotal },
         total,
         status: existing ? existing.status : 'unpaid',
-        tenantName: custName,
-        customerId: custId || (existing ? existing.customerId : undefined)
+        tenantName: custName
       };
-      if (!newBill.customerId) delete newBill.customerId;
 
       if (idx > -1) data.bills[idx] = newBill;
       else data.bills.push(newBill);
