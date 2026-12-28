@@ -43,148 +43,70 @@
   <div id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
   <!-- ========================================================================
-       ENTRY SECTION: OPERATOR LOGIN + TENANT SELF-SERVICE PORTAL
+       PUBLIC TENANT PORTAL (DEFAULT LANDING — ZERO OPERATOR / DB DETAILS)
        ======================================================================== -->
-  <div id="entrySection" class="entry-shell">
-    <div class="entry-container">
-      <header class="entry-header">
+  <div id="tenantPortalSection" class="public-shell">
+    <header class="public-topbar">
+      <div class="public-topbar-inner">
         <div class="brand-mark">
           <span class="brand-icon" aria-hidden="true"><i class="fas fa-home"></i></span>
           <div>
-            <div class="fw-bold" style="font-size: 1.05rem;">Chumchuen Homey</div>
-            <div class="text-muted-token" style="font-size: 0.75rem;">ระบบบริหารหอพักและบริการผู้เช่า</div>
+            <div class="fw-bold" style="font-size: 1.02rem;">Chumchuen Homey</div>
+            <div class="text-muted-token" style="font-size: 0.75rem;">ที่พักรายวันและรายเดือน</div>
           </div>
         </div>
-        <div class="d-flex align-items-center gap-2">
+
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <div class="segmented-tabs" role="tablist" aria-label="บริการสำหรับผู้เช่า">
+            <button type="button" class="segmented-tab active" id="tab-tenant-booking" role="tab" aria-selected="true" aria-controls="tenant-view-booking" onclick="app.switchTenantTab('booking')">
+              <i class="fas fa-door-open" aria-hidden="true"></i> จองห้องพัก
+            </button>
+            <button type="button" class="segmented-tab" id="tab-tenant-bill" role="tab" aria-selected="false" aria-controls="tenant-view-bill" onclick="app.switchTenantTab('bill')">
+              <i class="fas fa-receipt" aria-hidden="true"></i> ตรวจยอดบิล
+            </button>
+          </div>
           <button type="button" class="btn btn-surface btn-icon" id="entryThemeBtn" onclick="app.toggleTheme()" aria-label="สลับโหมดมืดหรือสว่าง" title="สลับโหมดมืด/สว่าง">
             <i class="fas fa-moon" aria-hidden="true"></i>
           </button>
         </div>
-      </header>
-
-      <div class="entry-hero-copy">
-        <h1>บริหารห้องพักและดูแลผู้เช่า ครบจบในหน้าเดียว</h1>
-        <p>สำหรับผู้ประกอบการจัดการห้องพัก มิเตอร์น้ำ-ไฟ และรอบบิล และสำหรับผู้เช่าระยะสั้น–ระยะยาวดูห้องว่าง คำนวณค่าเช่า และตรวจสอบยอดชำระของตนเอง</p>
       </div>
+    </header>
 
-      <div class="mb-4" role="tablist" aria-label="เลือกโหมดการใช้งาน">
-        <div class="segmented-tabs">
-          <button type="button" class="segmented-tab active" id="tab-entry-operator" role="tab" aria-selected="true" aria-controls="panel-entry-operator" onclick="app.switchEntryTab('operator')">
-            <i class="fas fa-user-shield" aria-hidden="true"></i> สำหรับผู้ประกอบการ
-          </button>
-          <button type="button" class="segmented-tab" id="tab-entry-tenant" role="tab" aria-selected="false" aria-controls="panel-entry-tenant" onclick="app.switchEntryTab('tenant')">
-            <i class="fas fa-door-open" aria-hidden="true"></i> สำหรับผู้เช่า / จองห้อง
-          </button>
-        </div>
-      </div>
-
-      <!-- TAB PANEL 1: OPERATOR LOGIN -->
-      <section id="panel-entry-operator" role="tabpanel" aria-labelledby="tab-entry-operator">
-        <div class="row g-4 align-items-start">
-          <div class="col-lg-6">
-            <div class="surface-card p-4">
-              <h2 class="h5 fw-bold mb-3">เข้าสู่ระบบผู้ประกอบการ</h2>
-
-              <div class="mb-3" role="radiogroup" aria-label="เลือกโหมดการทำงาน">
-                <div class="segmented-tabs w-100">
-                  <button type="button" class="segmented-tab flex-fill justify-content-center active" id="auth-mode-local" aria-pressed="true" onclick="app.setLoginMode('local')">
-                    <i class="fas fa-laptop" aria-hidden="true"></i> โหมดออฟไลน์ (Local)
-                  </button>
-                  <button type="button" class="segmented-tab flex-fill justify-content-center" id="auth-mode-cloud" aria-pressed="false" onclick="app.setLoginMode('cloud')">
-                    <i class="fas fa-cloud" aria-hidden="true"></i> บัญชี Cloud (Firebase)
-                  </button>
-                </div>
-              </div>
-
-              <form id="loginForm" onsubmit="app.handleLoginSubmit(event)" novalidate>
-                <!-- Local Mode Fields -->
-                <div id="login-local-fields">
-                  <div class="mb-3">
-                    <label class="form-label" for="localRoleSelect">บทบาทการใช้งานบนเครื่องนี้</label>
-                    <select id="localRoleSelect" class="form-select">
-                      <option value="admin">ผู้ดูแลระบบ (Admin — จัดการทุกเมนู)</option>
-                      <option value="user">เจ้าหน้าที่ (Staff — ห้องพัก ผู้เช่า มิเตอร์ บิล)</option>
-                    </select>
-                  </div>
-                  <div class="mb-3">
-                    <label class="form-label" for="localPassphrase">รหัสผ่านใช้งานบนเครื่อง</label>
-                    <input type="password" id="localPassphrase" class="form-control" autocomplete="current-password" placeholder="กรอกรหัสผ่านอย่างน้อย 4 ตัวอักษร" aria-describedby="localPassHint localPassError">
-                    <span class="field-hint" id="localPassHint"></span>
-                    <span class="field-error d-none" id="localPassError" role="alert"></span>
-                  </div>
-                </div>
-
-                <!-- Cloud Mode Fields -->
-                <div id="login-cloud-fields" class="d-none">
-                  <div class="mb-3">
-                    <label class="form-label" for="cloudEmail">อีเมลผู้ใช้งาน (Firebase Auth)</label>
-                    <input type="email" id="cloudEmail" class="form-control" autocomplete="username" placeholder="operator@example.com" aria-describedby="cloudEmailError">
-                    <span class="field-error d-none" id="cloudEmailError" role="alert"></span>
-                  </div>
-                  <div class="mb-3">
-                    <label class="form-label" for="cloudPassword">รหัสผ่าน</label>
-                    <input type="password" id="cloudPassword" class="form-control" autocomplete="current-password" placeholder="กรอกรหัสผ่านบัญชี Firebase" aria-describedby="cloudPassError">
-                    <span class="field-error d-none" id="cloudPassError" role="alert"></span>
-                  </div>
-                  <div class="mb-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                    <span class="field-hint m-0" id="loginCloudConfigState">ตรวจสอบการตั้งค่า Cloud...</span>
-                    <button type="button" class="btn btn-surface btn-sm" onclick="cloud.openConfigModal()">
-                      <i class="fas fa-cog" aria-hidden="true"></i> ตั้งค่า Firebase Config
-                    </button>
-                  </div>
-                </div>
-
-                <div class="callout callout-danger d-none mb-3" id="loginFormError" role="alert"></div>
-
-                <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-lg w-100">
-                  <span>เข้าสู่ระบบ</span>
-                  <i class="fas fa-arrow-right" aria-hidden="true"></i>
-                </button>
-              </form>
-            </div>
+    <main id="publicMain" class="public-main" tabindex="-1">
+      <section class="tenant-hero" aria-label="แนะนำที่พัก">
+        <div class="tenant-hero-content">
+          <h1>ที่พักอบอุ่นและลงตัว ทั้งรายวันและรายเดือน</h1>
+          <p>เช็กห้องว่าง คำนวณค่าเข้าพัก ส่งคำขอจอง หรือตรวจสอบยอดชำระประจำเดือนของคุณได้สะดวกในไม่กี่ขั้นตอน</p>
+          <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn btn-hero-primary" onclick="app.switchTenantTab('booking', true)">
+              <i class="fas fa-calendar-check" aria-hidden="true"></i> ดูห้องว่างและจองพัก
+            </button>
+            <button type="button" class="btn btn-hero-ghost" onclick="app.switchTenantTab('bill', true)">
+              <i class="fas fa-receipt" aria-hidden="true"></i> ตรวจสอบยอดบิลของฉัน
+            </button>
           </div>
-
-          <div class="col-lg-6">
-            <div class="surface-card p-4">
-              <h2 class="h6 fw-bold mb-3">ความพร้อมของข้อมูลบนเครื่องนี้</h2>
-              <div class="surface-inset p-3 mb-3">
-                <div class="d-flex justify-content-between py-1">
-                  <span class="text-secondary-token small">อาคารทั้งหมด</span>
-                  <strong class="num" id="entry-stat-buildings">0</strong>
-                </div>
-                <div class="d-flex justify-content-between py-1 border-top" style="border-color: var(--border-subtle) !important;">
-                  <span class="text-secondary-token small">ห้องว่างพร้อมเข้าพัก</span>
-                  <strong class="num text-success-ink" id="entry-stat-vacant">0</strong>
-                </div>
-                <div class="d-flex justify-content-between py-1 border-top" style="border-color: var(--border-subtle) !important;">
-                  <span class="text-secondary-token small">คำขอจองจากผู้เช่าที่รอตรวจ</span>
-                  <strong class="num text-primary-ink" id="entry-stat-inquiries">0</strong>
-                </div>
-              </div>
-              <div class="callout callout-info">
-                <i class="fas fa-shield-alt mt-1" aria-hidden="true"></i>
-                <div>ระบบไม่เชื่อมต่อคลาวด์อัตโนมัติก่อนยืนยันตัวตน และไม่ฝังรหัสผ่านหรือข้อมูลส่วนบุคคลในหน้าเว็บ</div>
-              </div>
-            </div>
+          <div class="tenant-perks">
+            <span class="tenant-perk-item"><i class="fas fa-check-circle" aria-hidden="true"></i> รองรับทั้งพักระยะสั้นและระยะยาว</span>
+            <span class="tenant-perk-item"><i class="fas fa-check-circle" aria-hidden="true"></i> ประเมินค่าใช้จ่ายชัดเจนก่อนเข้าพัก</span>
+            <span class="tenant-perk-item"><i class="fas fa-check-circle" aria-hidden="true"></i> ตรวจยอดค่าเช่าและค่าน้ำ-ไฟส่วนตัวได้ทันที</span>
           </div>
         </div>
       </section>
 
-      <!-- TAB PANEL 2: TENANT SELF-SERVICE PORTAL (SHORT & LONG TERM) -->
-      <section id="panel-entry-tenant" class="d-none" role="tabpanel" aria-labelledby="tab-entry-tenant">
-        <div class="row g-4">
-          <!-- Available Rooms & Stay Cost Calculator -->
+      <!-- TENANT VIEW A: AVAILABLE ROOMS, ESTIMATOR & BOOKING INQUIRY -->
+      <section id="tenant-view-booking" role="tabpanel" aria-labelledby="tab-tenant-booking">
+        <div class="row g-4 align-items-start">
           <div class="col-lg-7">
-            <div class="surface-card p-4 h-100">
+            <div class="surface-card p-4">
               <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
                 <div>
-                  <h2 class="h5 fw-bold mb-1">ห้องว่างและคำนวณค่าเช่า</h2>
-                  <p class="text-secondary-token small mb-0">รองรับทั้งการเข้าพักรายวัน (ระยะสั้น) และรายเดือน (ระยะยาว)</p>
+                  <h2 class="h5 fw-bold mb-1">ห้องว่างและประเมินค่าเข้าพัก</h2>
+                  <p class="text-secondary-token small mb-0">เลือกประเภทการเข้าพักเพื่อคำนวณค่าใช้จ่ายเบื้องต้น</p>
                 </div>
                 <span class="status-badge status-available num" id="tenant-vacant-badge">ว่าง 0 ห้อง</span>
               </div>
 
-              <div class="surface-inset p-3 mb-3">
+              <div class="surface-inset p-3 mb-4">
                 <div class="row g-2 align-items-end">
                   <div class="col-sm-4">
                     <label class="form-label" for="tenantCalcType">ประเภทการพัก</label>
@@ -210,66 +132,155 @@
                 </div>
               </div>
 
-              <div id="tenantAvailableRoomsList" class="room-grid mb-4"></div>
-
-              <hr class="my-3" style="border-color: var(--border-subtle);">
-              <h3 class="h6 fw-bold mb-3">ส่งคำขอจองห้อง / สอบถามเข้าพัก</h3>
-              <form id="tenantInquiryForm" onsubmit="app.submitTenantInquiry(event)" novalidate>
-                <div class="row g-3">
-                  <div class="col-sm-6">
-                    <label class="form-label" for="inqName">ชื่อ-นามสกุลผู้ติดต่อ *</label>
-                    <input type="text" id="inqName" class="form-control" placeholder="ระบุชื่อ-นามสกุล" aria-describedby="inqNameError">
-                    <span class="field-error d-none" id="inqNameError" role="alert"></span>
-                  </div>
-                  <div class="col-sm-6">
-                    <label class="form-label" for="inqPhone">เบอร์โทรศัพท์ *</label>
-                    <input type="tel" id="inqPhone" class="form-control" placeholder="08xxxxxxxx" aria-describedby="inqPhoneError">
-                    <span class="field-error d-none" id="inqPhoneError" role="alert"></span>
-                  </div>
-                  <div class="col-sm-6">
-                    <label class="form-label" for="inqRoom">ห้องที่สนใจ (ถ้ามี)</label>
-                    <select id="inqRoom" class="form-select"></select>
-                  </div>
-                  <div class="col-sm-6">
-                    <label class="form-label" for="inqNote">หมายเหตุเพิ่มเติม</label>
-                    <input type="text" id="inqNote" class="form-control" placeholder="จำนวนผู้พัก หรือช่วงเวลาที่สะดวก">
-                  </div>
-                  <div class="col-12">
-                    <button type="submit" class="btn btn-primary w-100">
-                      <i class="fas fa-paper-plane" aria-hidden="true"></i> ส่งคำขอจองห้องพัก
-                    </button>
-                  </div>
-                </div>
-              </form>
+              <div id="tenantAvailableRoomsList" class="room-grid"></div>
             </div>
           </div>
 
-          <!-- Tenant Personal Bill Lookup (No Other Tenant PII Exposed) -->
           <div class="col-lg-5">
-            <div class="surface-card p-4 h-100">
-              <h2 class="h5 fw-bold mb-1">ตรวจสอบยอดบิลของฉัน</h2>
-              <p class="text-secondary-token small mb-3">ระบุเลขห้องและเบอร์โทร 4 หลักท้ายที่ลงทะเบียนไว้ เพื่อดูเฉพาะรายการบิลของห้องคุณ</p>
-
-              <form id="tenantBillLookupForm" onsubmit="app.lookupTenantBill(event)" novalidate>
+            <div class="surface-card p-4">
+              <h2 class="h5 fw-bold mb-1">ส่งคำขอจองห้องพัก</h2>
+              <p class="text-secondary-token small mb-3">กรอกข้อมูลติดต่อกลับเพื่อให้เจ้าหน้าที่ยืนยันห้องพัก</p>
+              <form id="tenantInquiryForm" onsubmit="app.submitTenantInquiry(event)" novalidate>
                 <div class="mb-3">
-                  <label class="form-label" for="lookupRoomId">เลขห้องพัก *</label>
-                  <input type="text" id="lookupRoomId" class="form-control" placeholder="เช่น A101" aria-describedby="lookupError">
+                  <label class="form-label" for="inqName">ชื่อ-นามสกุลผู้ติดต่อ *</label>
+                  <input type="text" id="inqName" class="form-control" placeholder="ระบุชื่อ-นามสกุล" aria-describedby="inqNameError">
+                  <span class="field-error d-none" id="inqNameError" role="alert"></span>
                 </div>
                 <div class="mb-3">
-                  <label class="form-label" for="lookupPhoneLast4">เบอร์โทรศัพท์ 4 หลักท้าย *</label>
-                  <input type="text" id="lookupPhoneLast4" class="form-control num" maxlength="4" inputmode="numeric" placeholder="เช่น 0001">
+                  <label class="form-label" for="inqPhone">เบอร์โทรศัพท์ *</label>
+                  <input type="tel" id="inqPhone" class="form-control" placeholder="08xxxxxxxx" aria-describedby="inqPhoneError">
+                  <span class="field-error d-none" id="inqPhoneError" role="alert"></span>
                 </div>
-                <span class="field-error d-none mb-2" id="lookupError" role="alert"></span>
-                <button type="submit" class="btn btn-primary w-100 mb-3">
-                  <i class="fas fa-search" aria-hidden="true"></i> ตรวจสอบยอดชำระ
+                <div class="mb-3">
+                  <label class="form-label" for="inqRoom">ห้องที่สนใจ (ถ้ามี)</label>
+                  <select id="inqRoom" class="form-select"></select>
+                </div>
+                <div class="mb-3">
+                  <label class="form-label" for="inqNote">หมายเหตุเพิ่มเติม</label>
+                  <textarea id="inqNote" class="form-control" rows="2" placeholder="จำนวนผู้พัก หรือช่วงเวลาที่สะดวก"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg w-100">
+                  <i class="fas fa-paper-plane" aria-hidden="true"></i> ส่งคำขอจองห้องพัก
                 </button>
               </form>
-
-              <div id="tenantBillLookupResult"></div>
             </div>
           </div>
         </div>
       </section>
+
+      <!-- TENANT VIEW B: PERSONAL BILL LOOKUP -->
+      <section id="tenant-view-bill" class="d-none" role="tabpanel" aria-labelledby="tab-tenant-bill">
+        <div class="surface-card p-4 mx-auto" style="max-width: 500px;">
+          <h2 class="h5 fw-bold mb-1">ตรวจสอบยอดบิลของฉัน</h2>
+          <p class="text-secondary-token small mb-4">ระบุเลขห้องและเบอร์โทร 4 หลักท้ายที่ลงทะเบียนไว้ เพื่อดูเฉพาะรายการบิลของห้องคุณ</p>
+
+          <form id="tenantBillLookupForm" onsubmit="app.lookupTenantBill(event)" novalidate>
+            <div class="mb-3">
+              <label class="form-label" for="lookupRoomId">เลขห้องพัก *</label>
+              <input type="text" id="lookupRoomId" class="form-control" placeholder="เช่น A101" aria-describedby="lookupError">
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="lookupPhoneLast4">เบอร์โทรศัพท์ 4 หลักท้าย *</label>
+              <input type="text" id="lookupPhoneLast4" class="form-control num" maxlength="4" inputmode="numeric" placeholder="เช่น 0001">
+            </div>
+            <span class="field-error d-none mb-3" id="lookupError" role="alert"></span>
+            <button type="submit" class="btn btn-primary btn-lg w-100 mb-3">
+              <i class="fas fa-search" aria-hidden="true"></i> ตรวจสอบยอดชำระ
+            </button>
+          </form>
+
+          <div id="tenantBillLookupResult"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="public-footer">
+      <div class="public-footer-inner">
+        <span>Chumchuen Homey</span>
+        <a href="#staff" class="staff-entry-link" onclick="app.showStaffLogin(); return false;">
+          <i class="fas fa-lock" aria-hidden="true"></i> สำหรับเจ้าหน้าที่
+        </a>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ========================================================================
+       DEDICATED MINIMAL STAFF LOGIN PAGE (COMPLETELY SEPARATE FROM TENANT UI)
+       ======================================================================== -->
+  <div id="staffLoginSection" class="staff-login-shell d-none">
+    <div class="staff-login-card">
+      <div class="d-flex justify-content-between align-items-start mb-4">
+        <div class="brand-mark">
+          <span class="brand-icon" aria-hidden="true"><i class="fas fa-home"></i></span>
+          <div>
+            <h1 class="h5 fw-bold mb-0">เข้าสู่ระบบเจ้าหน้าที่</h1>
+            <div class="text-muted-token" style="font-size: 0.75rem;">Chumchuen Homey</div>
+          </div>
+        </div>
+        <button type="button" class="btn btn-surface btn-icon" id="staffThemeBtn" onclick="app.toggleTheme()" aria-label="สลับโหมดมืดหรือสว่าง" title="สลับโหมดมืด/สว่าง">
+          <i class="fas fa-moon" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="mb-4" role="radiogroup" aria-label="รูปแบบการเข้าสู่ระบบ">
+        <div class="segmented-tabs w-100">
+          <button type="button" class="segmented-tab flex-fill justify-content-center active" id="auth-mode-cloud" aria-pressed="true" onclick="app.setLoginMode('cloud')">
+            <i class="fas fa-globe" aria-hidden="true"></i> ออนไลน์
+          </button>
+          <button type="button" class="segmented-tab flex-fill justify-content-center" id="auth-mode-local" aria-pressed="false" onclick="app.setLoginMode('local')">
+            <i class="fas fa-laptop" aria-hidden="true"></i> บนเครื่องนี้
+          </button>
+        </div>
+      </div>
+
+      <form id="loginForm" onsubmit="app.handleLoginSubmit(event)" novalidate>
+        <!-- Online Account Fields -->
+        <div id="login-cloud-fields">
+          <div class="mb-3">
+            <label class="form-label" for="cloudEmail">อีเมล</label>
+            <input type="email" id="cloudEmail" class="form-control" autocomplete="username" placeholder="name@example.com" aria-describedby="cloudEmailError">
+            <span class="field-error d-none" id="cloudEmailError" role="alert"></span>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="cloudPassword">รหัสผ่าน</label>
+            <input type="password" id="cloudPassword" class="form-control" autocomplete="current-password" placeholder="กรอกรหัสผ่าน" aria-describedby="cloudPassError">
+            <span class="field-error d-none" id="cloudPassError" role="alert"></span>
+          </div>
+        </div>
+
+        <!-- On-Device Mode Fields -->
+        <div id="login-local-fields" class="d-none">
+          <div class="mb-3">
+            <label class="form-label" for="localRoleSelect">บทบาท</label>
+            <select id="localRoleSelect" class="form-select">
+              <option value="admin">ผู้ดูแลระบบ</option>
+              <option value="user">เจ้าหน้าที่</option>
+            </select>
+          </div>
+          <div class="mb-3">
+            <label class="form-label" for="localPassphrase">รหัสผ่าน</label>
+            <input type="password" id="localPassphrase" class="form-control" autocomplete="current-password" placeholder="กรอกรหัสผ่านอย่างน้อย 4 ตัวอักษร" aria-describedby="localPassHint localPassError">
+            <span class="field-hint" id="localPassHint"></span>
+            <span class="field-error d-none" id="localPassError" role="alert"></span>
+          </div>
+        </div>
+
+        <div class="callout callout-danger d-none mb-3" id="loginFormError" role="alert"></div>
+
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-lg w-100">
+          <span>เข้าสู่ระบบ</span>
+          <i class="fas fa-arrow-right" aria-hidden="true"></i>
+        </button>
+      </form>
+
+      <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top" style="border-color: var(--border-subtle) !important;">
+        <a href="#tenant" class="staff-entry-link" onclick="app.showTenantPortal(); return false;">
+          <i class="fas fa-arrow-left" aria-hidden="true"></i> กลับหน้าผู้เช่า
+        </a>
+        <button type="button" class="btn btn-surface btn-sm" id="staffConnConfigBtn" onclick="cloud.openConfigModal()">
+          <i class="fas fa-cog" aria-hidden="true"></i> ตั้งค่าการเชื่อมต่อ
+        </button>
+      </div>
     </div>
   </div>
 
@@ -346,9 +357,9 @@
           </div>
 
           <div class="topbar-controls">
-            <button type="button" class="btn btn-surface btn-sm" id="cloudStatusBtn" onclick="cloud.openConfigModal()" title="จัดการการเชื่อมต่อ Cloud">
+            <button type="button" class="btn btn-surface btn-sm" id="cloudStatusBtn" onclick="cloud.openConfigModal()" title="จัดการการเชื่อมต่อ">
               <span id="cloudStatusDot" style="width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--accent-maintenance);" aria-hidden="true"></span>
-              <span id="cloudStatusText">โหมดออฟไลน์ (Local)</span>
+              <span id="cloudStatusText">บนเครื่องนี้</span>
             </button>
 
             <button type="button" class="btn btn-surface btn-icon" id="soundToggleBtn" onclick="app.toggleSound()" aria-label="เปิดหรือปิดเสียงเอฟเฟกต์" title="สลับเสียงเอฟเฟกต์">
@@ -751,7 +762,7 @@
                   <i class="fas fa-coins" aria-hidden="true"></i> อัตราค่าบริการและบัญชี
                 </button>
                 <button type="button" class="segmented-tab" id="stab-system" role="tab" aria-selected="false" aria-controls="spanel-system" onclick="app.switchSettingsTab('system')">
-                  <i class="fas fa-cloud" aria-hidden="true"></i> คลาวด์และข้อมูลระบบ
+                  <i class="fas fa-sync-alt" aria-hidden="true"></i> การเชื่อมต่อและสำรองข้อมูล
                 </button>
               </div>
             </div>
@@ -926,25 +937,25 @@
               </div>
             </div>
 
-            <!-- Settings Tab 3: Cloud, Backup & Isolated Danger Zone -->
+            <!-- Settings Tab 3: Connection, Backup & Isolated Danger Zone -->
             <div id="spanel-system" class="d-none" role="tabpanel" aria-labelledby="stab-system">
               <div class="row g-4">
                 <div class="col-lg-6">
                   <div class="surface-card p-4 h-100">
                     <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                      <h2 class="h6 fw-bold mb-0">การซิงค์ฐานข้อมูล Cloud (Firebase)</h2>
+                      <h2 class="h6 fw-bold mb-0">การซิงค์ข้อมูลออนไลน์</h2>
                       <span class="status-badge status-maintenance" id="cloudStatusBadgeCard">
-                        <span id="cloudStatusTextCard">โหมดออฟไลน์ (Local)</span>
+                        <span id="cloudStatusTextCard">บนเครื่องนี้</span>
                       </span>
                     </div>
-                    <p class="text-secondary-token small mb-3">เชื่อมต่อ Cloud Firestore ผ่านการยืนยันตัวตน Email/Password พร้อมสิทธิ์ Admin/Staff</p>
+                    <p class="text-secondary-token small mb-3">เชื่อมต่อเซิร์ฟเวอร์เพื่อซิงค์ข้อมูลข้ามอุปกรณ์สำหรับบัญชีเจ้าหน้าที่ที่ได้รับสิทธิ์</p>
                     <div class="callout callout-danger d-none mb-3" id="cloudErrorAlert" role="alert"></div>
                     <div class="d-flex flex-column gap-2">
                       <button type="button" class="btn btn-outline-primary" onclick="cloud.openConfigModal()">
-                        <i class="fas fa-cog" aria-hidden="true"></i> ตั้งค่า Firebase Config
+                        <i class="fas fa-cog" aria-hidden="true"></i> ตั้งค่าการเชื่อมต่อเซิร์ฟเวอร์
                       </button>
                       <button type="button" class="btn btn-surface" onclick="cloud.uploadLocalToCloud()">
-                        <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i> อัปโหลดข้อมูลบนเครื่องขึ้น Cloud
+                        <i class="fas fa-cloud-upload-alt" aria-hidden="true"></i> อัปโหลดข้อมูลบนเครื่องขึ้นเซิร์ฟเวอร์
                       </button>
                     </div>
                   </div>
@@ -952,21 +963,21 @@
 
                 <div class="col-lg-6">
                   <div class="surface-card p-4 h-100">
-                    <h2 class="h6 fw-bold mb-3">สำรองและกู้คืนข้อมูล (JSON / เข้ารหัส AES-256)</h2>
-                    <p class="text-secondary-token small mb-3">ส่งออกข้อมูลเป็นไฟล์ JSON ปกติ หรือไฟล์เข้ารหัส AES-256-GCM สำหรับเก็บสำรองอย่างปลอดภัย</p>
+                    <h2 class="h6 fw-bold mb-3">สำรองและกู้คืนข้อมูล</h2>
+                    <p class="text-secondary-token small mb-3">ส่งออกหรือนำเข้าไฟล์สำรองข้อมูลแบบปกติและแบบเข้ารหัสเพื่อเก็บไว้ในเครื่องอย่างปลอดภัย</p>
                     <div class="d-flex flex-column gap-2">
                       <button type="button" class="btn btn-surface" onclick="app.downloadBackup()">
-                        <i class="fas fa-download" aria-hidden="true"></i> ดาวน์โหลดไฟล์สำรอง (JSON)
+                        <i class="fas fa-download" aria-hidden="true"></i> ดาวน์โหลดไฟล์สำรอง
                       </button>
                       <button type="button" class="btn btn-surface" onclick="document.getElementById('importFile').click()">
-                        <i class="fas fa-upload" aria-hidden="true"></i> นำเข้าไฟล์สำรอง (JSON)
+                        <i class="fas fa-upload" aria-hidden="true"></i> นำเข้าไฟล์สำรอง
                       </button>
                       <input type="file" id="importEncryptedSeedInput" class="d-none" accept=".json,.js" onchange="cloud.importEncryptedSeedFile(this)">
                       <button type="button" class="btn btn-surface" onclick="document.getElementById('importEncryptedSeedInput').click()">
-                        <i class="fas fa-unlock-alt" aria-hidden="true"></i> นำเข้าและถอดรหัสไฟล์สำรอง (AES-256)
+                        <i class="fas fa-unlock-alt" aria-hidden="true"></i> นำเข้าไฟล์สำรองแบบเข้ารหัส
                       </button>
                       <button type="button" class="btn btn-surface" onclick="cloud.exportEncryptedSeed()">
-                        <i class="fas fa-lock" aria-hidden="true"></i> ส่งออกไฟล์สำรองเข้ารหัสใหม่ (AES-256)
+                        <i class="fas fa-lock" aria-hidden="true"></i> ส่งออกไฟล์สำรองแบบเข้ารหัส
                       </button>
                     </div>
                   </div>
@@ -1017,27 +1028,27 @@
        ACCESSIBLE MODALS (ALL WITH role="dialog", aria-modal, aria-labelledby)
        ======================================================================== -->
 
-  <!-- 1. Firebase Config Modal -->
+  <!-- 1. Server Connection Config Modal -->
   <div class="modal fade" id="firebaseConfigModal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="firebaseConfigModalTitle">
     <div class="modal-dialog modal-dialog-centered modal-lg">
       <div class="modal-content">
         <div class="modal-header">
-          <h2 class="modal-title h5 fw-bold" id="firebaseConfigModalTitle">ตั้งค่าการเชื่อมต่อ Cloud (Firebase)</h2>
+          <h2 class="modal-title h5 fw-bold" id="firebaseConfigModalTitle">ตั้งค่าการเชื่อมต่อเซิร์ฟเวอร์</h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="ปิดหน้าต่าง"></button>
         </div>
         <div class="modal-body p-4">
           <div class="callout callout-info mb-3">
             <i class="fas fa-info-circle mt-1" aria-hidden="true"></i>
-            <div>วางอ็อบเจกต์ <code>firebaseConfig</code> จากหน้าตั้งค่า Web App ในโปรเจกต์ Firebase ของคุณ และเปิดใช้งาน Email/Password Authentication พร้อมกำหนดสิทธิ์ <code>role: "admin"</code> หรือ <code>"staff"</code></div>
+            <div>วางข้อมูลการตั้งค่าการเชื่อมต่อ (JSON) สำหรับผู้ดูแลระบบเพื่อเปิดการซิงค์ข้อมูลออนไลน์</div>
           </div>
           <div class="mb-3">
-            <label class="form-label" for="firebaseConfigInput">Firebase Config (JSON)</label>
+            <label class="form-label" for="firebaseConfigInput">ค่าการเชื่อมต่อ (JSON)</label>
             <textarea id="firebaseConfigInput" class="form-control font-monospace small" rows="7" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'></textarea>
             <span class="field-error d-none" id="firebaseConfigError" role="alert"></span>
           </div>
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <button type="button" class="btn btn-outline-danger btn-sm" onclick="cloud.disconnect()">
-              <i class="fas fa-unlink" aria-hidden="true"></i> ปิด Cloud (ใช้ออฟไลน์เท่านั้น)
+              <i class="fas fa-unlink" aria-hidden="true"></i> ใช้งานเฉพาะบนเครื่องนี้
             </button>
             <button type="button" class="btn btn-primary" onclick="cloud.saveConfigFromModal()">
               <i class="fas fa-save" aria-hidden="true"></i> บันทึกการตั้งค่า

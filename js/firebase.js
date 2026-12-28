@@ -48,7 +48,7 @@
     const textCard = document.getElementById('cloudStatusTextCard');
     const errBox = document.getElementById('cloudErrorAlert');
 
-    const text = labelText || (isOnline ? 'เชื่อมต่อแล้ว' : 'โหมดออฟไลน์ (Local)');
+    const text = labelText || (isOnline ? 'ออนไลน์' : 'บนเครื่องนี้');
     let dotStyle = 'background: var(--accent-maintenance);';
     let badgeClass = 'status-badge status-maintenance';
 
@@ -89,16 +89,16 @@
   const ensureFirebaseApp = async () => {
     lastError = '';
     if (typeof global.firebase === 'undefined') {
-      lastError = 'โหลด Firebase SDK ไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต';
-      updateBadge(false, 'SDK ไม่พร้อม');
+      lastError = 'โหลดตัวเชื่อมต่อไม่สำเร็จ กรุณาตรวจสอบอินเทอร์เน็ต';
+      updateBadge(false, 'ไม่พร้อมใช้งาน');
       return false;
     }
     const cfg = getSavedConfigObj();
     if (!cfg || cfg.disabled || !(cfg.apiKey || '').trim() || !(cfg.projectId || '').trim()) {
       lastError = cfg && cfg.disabled
         ? ''
-        : 'ยังไม่ได้ตั้งค่า Firebase Config (apiKey และ projectId)';
-      updateBadge(false, 'โหมดออฟไลน์ (Local)');
+        : 'ยังไม่ได้ตั้งค่าการเชื่อมต่อเซิร์ฟเวอร์';
+      updateBadge(false, 'บนเครื่องนี้');
       return false;
     }
 
@@ -230,14 +230,14 @@
 
       if (!resolvedRole) {
         await global.firebase.auth().signOut();
-        lastError = 'บัญชีนี้ยังไม่ได้รับสิทธิ์ (ต้องตั้งค่าเอกสาร staff/' + cred.user.uid + ' หรือ Custom Claims role: "admin" / "staff")';
+        lastError = 'บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ';
         updateBadge(false, 'ไม่มีสิทธิ์เข้าถึง');
         return { ok: false, error: lastError };
       }
 
       active = true;
       lastError = '';
-      updateBadge(true, 'เชื่อมต่อ Cloud แล้ว');
+      updateBadge(true, 'ออนไลน์');
       setupRealtimeListeners();
       return { ok: true, role: resolvedRole, email: cred.user.email || email };
     } catch (err) {
@@ -250,7 +250,7 @@
 
   const resumeAuthenticatedSession = async () => {
     if (state.authMode !== 'cloud' || !hasValidCloudConfig()) {
-      updateBadge(false, 'โหมดออฟไลน์ (Local)');
+      updateBadge(false, 'บนเครื่องนี้');
       return false;
     }
     const ready = await ensureFirebaseApp();
@@ -277,7 +277,7 @@
           state.userRole = resolvedRole;
           state.userEmail = user.email || '';
           active = true;
-          updateBadge(true, 'เชื่อมต่อ Cloud แล้ว');
+          updateBadge(true, 'ออนไลน์');
           setupRealtimeListeners();
           resolve(true);
         } catch (err) {
@@ -298,7 +298,7 @@
         await global.firebase.auth().signOut();
       }
     } catch (_) {}
-    updateBadge(false, 'โหมดออฟไลน์ (Local)');
+    updateBadge(false, 'บนเครื่องนี้');
   };
 
   const syncCollection = async (k, v) => {
@@ -411,8 +411,8 @@
       const modalEl = document.getElementById('firebaseConfigModal');
       if (modalEl && global.bootstrap) global.bootstrap.Modal.getInstance(modalEl)?.hide();
       lastError = '';
-      updateBadge(false, 'บันทึก Config แล้ว (พร้อมล็อกอิน Cloud)');
-      toast('บันทึก Firebase Config แล้ว', 'เข้าสู่ระบบด้วยบัญชี Email/Password เพื่อเปิดซิงค์ Cloud', 'success');
+      updateBadge(false, 'พร้อมเข้าสู่ระบบออนไลน์');
+      toast('บันทึกการตั้งค่าแล้ว', 'เข้าสู่ระบบด้วยอีเมลและรหัสผ่านเพื่อใช้งานออนไลน์', 'success');
     } catch (err) {
       if (errEl) {
         errEl.textContent = err.message;
@@ -423,9 +423,9 @@
 
   const disconnect = async () => {
     const confirmed = await uiDialog.confirm(
-      'สลับเป็นโหมดออฟไลน์?',
-      'ระบบจะหยุดเชื่อมต่อ Cloud และเก็บข้อมูลไว้ในเครื่องนี้เท่านั้น (จะไม่กลับมาเชื่อมต่อเองเมื่อรีโหลด)',
-      'ยืนยันใช้ออฟไลน์',
+      'สลับเป็นโหมดใช้งานบนเครื่องนี้?',
+      'ระบบจะหยุดซิงค์ออนไลน์และเก็บข้อมูลไว้บนเครื่องนี้เท่านั้น',
+      'ยืนยัน',
       'warning',
       false
     );
@@ -434,10 +434,10 @@
     await signOutCloud();
     setStorageItem('firebase_config', JSON.stringify({ disabled: true }));
     lastError = '';
-    updateBadge(false, 'โหมดออฟไลน์ (Local)');
+    updateBadge(false, 'บนเครื่องนี้');
     const modalEl = document.getElementById('firebaseConfigModal');
     if (modalEl && global.bootstrap) global.bootstrap.Modal.getInstance(modalEl)?.hide();
-    toast('ปิดการเชื่อมต่อ Cloud แล้ว', 'ระบบทำงานแบบออฟไลน์บนเครื่องนี้เท่านั้น', 'info');
+    toast('เปลี่ยนโหมดเรียบร้อย', 'ระบบทำงานแบบเก็บข้อมูลบนเครื่องนี้เท่านั้น', 'info');
   };
 
   const uploadLocalToCloud = async () => {

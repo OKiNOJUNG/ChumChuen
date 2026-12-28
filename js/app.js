@@ -35,7 +35,7 @@
     settings: ['ตั้งค่าระบบ', 'กำหนดอาคาร อัตราค่าบริการ บัญชี และคลาวด์']
   };
 
-  let currentLoginMode = 'local';
+  let currentLoginMode = 'cloud';
   let currentCustomerDocData = '';
   let lastTriggerEl = null;
 
@@ -125,19 +125,21 @@
       });
 
       window.addEventListener('hashchange', () => {
-        if (!state.userRole) return;
-        const target = (location.hash || '#dashboard').replace('#', '');
-        if (VIEW_META[target] && target !== state.currentView) {
-          app.nav(target, true);
+        const h = (location.hash || '').replace('#', '').toLowerCase();
+        if (!state.userRole) {
+          if (h === 'staff' || h === 'admin' || h === 'login') app.showStaffLogin(true);
+          else app.showTenantPortal(true);
+          return;
+        }
+        if (VIEW_META[h] && h !== state.currentView) {
+          app.nav(h, true);
         }
       });
 
-      app.renderEntrySummary();
       app.updateLocalPassHint();
-      app.updateCloudLoginHint();
       app.renderTenantPortal();
 
-      // Restore authenticated session cleanly (never auto-connects anonymous Firebase)
+      // Restore authenticated session cleanly
       const savedMode = getStorageItem('auth_mode');
       const savedRole = getStorageItem('role');
       const loggedIn = getStorageItem('logged_in') === 'true';
@@ -151,15 +153,17 @@
           if (!ok) {
             removeStorageItem('logged_in');
             state.userRole = null;
-            app.showEntry();
+            app.showStaffLogin(true);
             return;
           }
         } else {
-          global.cloud.updateBadge(false, 'โหมดออฟไลน์ (Local)');
+          global.cloud.updateBadge(false, 'บนเครื่องนี้');
         }
         app.showApp();
       } else {
-        app.showEntry();
+        const h = (location.hash || '').replace('#', '').toLowerCase();
+        if (h === 'staff' || h === 'admin' || h === 'login') app.showStaffLogin(true);
+        else app.showTenantPortal(true);
       }
     },
 
@@ -175,8 +179,10 @@
         : '<i class="fas fa-moon" aria-hidden="true"></i>';
       const btnApp = document.getElementById('themeToggleBtn');
       const btnEntry = document.getElementById('entryThemeBtn');
+      const btnStaff = document.getElementById('staffThemeBtn');
       if (btnApp) btnApp.innerHTML = icon;
       if (btnEntry) btnEntry.innerHTML = icon;
+      if (btnStaff) btnStaff.innerHTML = icon;
 
       if (showFeedback) {
         toast(state.isDarkMode ? 'เปิดโหมดมืด' : 'เปิดโหมดสว่าง', 'ปรับธีมหน้าจอเรียบร้อยแล้ว', 'info');
@@ -204,45 +210,59 @@
 
     clearFieldError: (prefix) => setFieldError(prefix, ''),
 
-    // --- ENTRY SHELL: OPERATOR LOGIN + TENANT PORTAL ---
-    showEntry: () => {
+    // --- SEPARATED PUBLIC TENANT PORTAL vs DEDICATED STAFF LOGIN ---
+    showTenantPortal: (fromHash = false) => {
       document.getElementById('appSection').classList.add('d-none');
-      document.getElementById('entrySection').classList.remove('d-none');
-      document.title = 'Chumchuen Homey — ระบบบริหารหอพักและบริการผู้เช่า';
-      app.renderEntrySummary();
-      app.updateLocalPassHint();
-      app.updateCloudLoginHint();
+      document.getElementById('staffLoginSection').classList.add('d-none');
+      document.getElementById('tenantPortalSection').classList.remove('d-none');
+      document.title = 'Chumchuen Homey — ที่พักรายวันและรายเดือน';
+      if (!fromHash && location.hash && location.hash !== '#tenant') {
+        history.replaceState(null, '', location.pathname);
+      }
       app.renderTenantPortal();
     },
 
-    switchEntryTab: (tab) => {
-      const isOp = tab === 'operator';
-      const opTab = document.getElementById('tab-entry-operator');
-      const tnTab = document.getElementById('tab-entry-tenant');
-      const opPanel = document.getElementById('panel-entry-operator');
-      const tnPanel = document.getElementById('panel-entry-tenant');
+    showStaffLogin: (fromHash = false) => {
+      document.getElementById('appSection').classList.add('d-none');
+      document.getElementById('tenantPortalSection').classList.add('d-none');
+      document.getElementById('staffLoginSection').classList.remove('d-none');
+      document.title = 'เข้าสู่ระบบเจ้าหน้าที่ — Chumchuen Homey';
+      if (!fromHash && location.hash !== '#staff') {
+        location.hash = 'staff';
+      }
+      app.updateLocalPassHint();
+      app.setLoginMode(global.cloud.hasValidCloudConfig() ? 'cloud' : 'local');
+    },
 
-      opTab.classList.toggle('active', isOp);
-      opTab.setAttribute('aria-selected', String(isOp));
-      tnTab.classList.toggle('active', !isOp);
-      tnTab.setAttribute('aria-selected', String(!isOp));
-      opPanel.classList.toggle('d-none', !isOp);
-      tnPanel.classList.toggle('d-none', isOp);
+    switchTenantTab: (tab, scrollToSection = false) => {
+      const isBooking = tab === 'booking';
+      const bTab = document.getElementById('tab-tenant-booking');
+      const rTab = document.getElementById('tab-tenant-bill');
+      const bPanel = document.getElementById('tenant-view-booking');
+      const rPanel = document.getElementById('tenant-view-bill');
 
-      if (!isOp) app.renderTenantPortal();
+      if (bTab) { bTab.classList.toggle('active', isBooking); bTab.setAttribute('aria-selected', String(isBooking)); }
+      if (rTab) { rTab.classList.toggle('active', !isBooking); rTab.setAttribute('aria-selected', String(!isBooking)); }
+      if (bPanel) bPanel.classList.toggle('d-none', !isBooking);
+      if (rPanel) rPanel.classList.toggle('d-none', isBooking);
+
+      if (isBooking) app.renderTenantPortal();
+      if (scrollToSection) {
+        (isBooking ? bPanel : rPanel)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     },
 
     setLoginMode: (mode) => {
       currentLoginMode = mode === 'cloud' ? 'cloud' : 'local';
       const isCloud = currentLoginMode === 'cloud';
-      document.getElementById('auth-mode-local').classList.toggle('active', !isCloud);
-      document.getElementById('auth-mode-local').setAttribute('aria-pressed', String(!isCloud));
-      document.getElementById('auth-mode-cloud').classList.toggle('active', isCloud);
-      document.getElementById('auth-mode-cloud').setAttribute('aria-pressed', String(isCloud));
-      document.getElementById('login-local-fields').classList.toggle('d-none', isCloud);
-      document.getElementById('login-cloud-fields').classList.toggle('d-none', !isCloud);
-      document.getElementById('loginFormError').classList.add('d-none');
-      app.updateCloudLoginHint();
+      document.getElementById('auth-mode-local')?.classList.toggle('active', !isCloud);
+      document.getElementById('auth-mode-local')?.setAttribute('aria-pressed', String(!isCloud));
+      document.getElementById('auth-mode-cloud')?.classList.toggle('active', isCloud);
+      document.getElementById('auth-mode-cloud')?.setAttribute('aria-pressed', String(isCloud));
+      document.getElementById('login-local-fields')?.classList.toggle('d-none', isCloud);
+      document.getElementById('login-cloud-fields')?.classList.toggle('d-none', !isCloud);
+      document.getElementById('staffConnConfigBtn')?.classList.toggle('d-none', !isCloud);
+      document.getElementById('loginFormError')?.classList.add('d-none');
     },
 
     updateLocalPassHint: () => {
@@ -250,23 +270,8 @@
       if (!hint) return;
       const hasHash = Boolean(getStorageItem('local_pass_hash'));
       hint.textContent = hasHash
-        ? 'กรอกรหัสผ่านที่คุณตั้งไว้บนเบราว์เซอร์นี้'
-        : 'เข้าใช้งานครั้งแรกบนเครื่องนี้: ตั้งรหัสผ่านอย่างน้อย 4 ตัวอักษรเพื่อใช้ปลดล็อกครั้งถัดไป';
-    },
-
-    updateCloudLoginHint: () => {
-      const el = document.getElementById('loginCloudConfigState');
-      if (!el) return;
-      el.textContent = global.cloud.hasValidCloudConfig()
-        ? 'พร้อมเชื่อมต่อ Cloud Firebase แล้ว'
-        : 'ยังไม่ได้ตั้งค่า Firebase Config';
-    },
-
-    renderEntrySummary: () => {
-      const setTxt = (id, val) => { const e = document.getElementById(id); if (e) e.textContent = String(val); };
-      setTxt('entry-stat-buildings', data.buildings.length);
-      setTxt('entry-stat-vacant', data.rooms.filter((r) => r.status === 'available').length);
-      setTxt('entry-stat-inquiries', data.inquiries.length);
+        ? 'กรอกรหัสผ่านที่ตั้งไว้บนอุปกรณ์นี้'
+        : 'เข้าใช้งานครั้งแรกบนอุปกรณ์นี้: ตั้งรหัสผ่านอย่างน้อย 4 ตัวอักษร';
     },
 
     handleLoginSubmit: async (e) => {
@@ -309,8 +314,8 @@
           setStorageItem('auth_mode', 'local');
           removeStorageItem('user_email');
           passEl.value = '';
-          global.cloud.updateBadge(false, 'โหมดออฟไลน์ (Local)');
-          toast('เข้าสู่ระบบสำเร็จ', role === 'admin' ? 'โหมดออฟไลน์ — ผู้ดูแลระบบ' : 'โหมดออฟไลน์ — เจ้าหน้าที่', 'success');
+          global.cloud.updateBadge(false, 'บนเครื่องนี้');
+          toast('เข้าสู่ระบบสำเร็จ', role === 'admin' ? 'ผู้ดูแลระบบ' : 'เจ้าหน้าที่', 'success');
           app.showApp();
         } finally {
           btn.disabled = false;
@@ -338,7 +343,7 @@
       if (invalid) return;
 
       btn.disabled = true;
-      btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังเข้าสู่ระบบ Cloud...';
+      btn.innerHTML = '<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> กำลังเข้าสู่ระบบ...';
       try {
         const res = await global.cloud.signInWithEmail(email, pass);
         if (!res.ok) {
@@ -355,7 +360,7 @@
         setStorageItem('auth_mode', 'cloud');
         setStorageItem('user_email', res.email);
         passEl.value = '';
-        toast('เข้าสู่ระบบ Cloud สำเร็จ', `ยินดีต้อนรับ ${res.email}`, 'success');
+        toast('เข้าสู่ระบบสำเร็จ', `ยินดีต้อนรับ ${res.email}`, 'success');
         app.showApp();
       } finally {
         btn.disabled = false;
@@ -481,8 +486,7 @@
       });
       db.save('inquiries', data.inquiries);
       e.target.reset();
-      app.renderEntrySummary();
-      toast('ส่งคำขอจองเรียบร้อย', 'ผู้ดูแลหอพักได้รับข้อมูลคำขอของคุณแล้ว', 'success');
+      toast('ส่งคำขอจองเรียบร้อย', 'เจ้าหน้าที่ได้รับข้อมูลคำขอของคุณแล้ว', 'success');
     },
 
     lookupTenantBill: (e) => {
@@ -557,7 +561,8 @@
 
     // --- AUTHENTICATED SHELL & ROUTING ---
     showApp: () => {
-      document.getElementById('entrySection').classList.add('d-none');
+      document.getElementById('tenantPortalSection').classList.add('d-none');
+      document.getElementById('staffLoginSection').classList.add('d-none');
       document.getElementById('appSection').classList.remove('d-none');
 
       const isAdmin = state.userRole === 'admin';
@@ -588,7 +593,7 @@
       state.userEmail = '';
       app.toggleSidebar(false);
       history.replaceState(null, '', location.pathname);
-      app.showEntry();
+      app.showTenantPortal(true);
       toast('ออกจากระบบแล้ว', 'กลับมาที่หน้าหลักเรียบร้อย', 'info');
     },
 

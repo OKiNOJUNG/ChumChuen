@@ -118,29 +118,167 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 /* ==========================================================================
-   AUTH & TENANT ENTRY SHELL
+   TENANT PUBLIC LANDING & DEDICATED STAFF LOGIN (REDESIGNED)
    ========================================================================== */
-.entry-shell {
+.public-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: var(--space-6) var(--space-4);
 }
 
-.entry-container {
-  width: 100%;
-  max-width: 960px;
+.public-topbar {
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-subtle);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+}
+
+.public-topbar-inner {
+  max-width: 1120px;
   margin: 0 auto;
-}
-
-.entry-header {
+  padding: var(--space-3) var(--space-4);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: var(--space-3);
-  margin-bottom: var(--space-6);
   flex-wrap: wrap;
+}
+
+.public-main {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+}
+
+.tenant-hero {
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #1d4ed8 100%);
+  color: #ffffff;
+  border-radius: var(--radius-lg);
+  padding: clamp(24px, 4vw, 44px);
+  margin-bottom: var(--space-6);
+  position: relative;
+  overflow: hidden;
+}
+
+.tenant-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle at 88% 18%, rgba(255, 255, 255, 0.12) 0%, transparent 45%);
+  pointer-events: none;
+}
+
+.tenant-hero-content {
+  position: relative;
+  z-index: 1;
+  max-width: 64ch;
+}
+
+.tenant-hero h1 {
+  color: #ffffff;
+  font-size: clamp(1.5rem, 3vw, 2.25rem);
+  font-weight: 700;
+  margin-bottom: var(--space-3);
+}
+
+.tenant-hero p {
+  color: #e2e8f0;
+  font-size: var(--text-base);
+  margin-bottom: var(--space-5);
+}
+
+.btn-hero-primary {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1px solid #ffffff;
+  font-weight: 600;
+}
+.btn-hero-primary:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.btn-hero-ghost {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  font-weight: 500;
+}
+.btn-hero-ghost:hover {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.tenant-perks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: var(--text-xs);
+  color: #e2e8f0;
+}
+
+.tenant-perk-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.public-footer {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  padding: var(--space-4);
+}
+
+.public-footer-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.staff-entry-link {
+  color: var(--text-muted);
+  text-decoration: none;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.staff-entry-link:hover {
+  color: var(--text-primary);
+  background: var(--surface-inset);
+}
+
+/* Dedicated Minimal Staff Login Page */
+.staff-login-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: var(--space-6) var(--space-4);
+}
+
+.staff-login-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
 }
 
 .brand-mark {
@@ -160,22 +298,6 @@ h1, h2, h3, h4, h5, h6 {
   justify-content: center;
   font-size: 1.15rem;
   flex-shrink: 0;
-}
-
-.entry-hero-copy {
-  max-width: 68ch;
-  margin-bottom: var(--space-5);
-}
-
-.entry-hero-copy h1 {
-  font-size: clamp(1.45rem, 2.6vw, var(--text-3xl));
-  margin-bottom: var(--space-2);
-}
-
-.entry-hero-copy p {
-  color: var(--text-secondary);
-  margin: 0;
-  font-size: var(--text-sm);
 }
 
 /* Segmented Mode Tabs */
